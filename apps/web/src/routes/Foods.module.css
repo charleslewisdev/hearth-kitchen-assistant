@@ -126,6 +126,25 @@
   align-items: flex-end;
 }
 
+.buyUnitRow {
+  flex-wrap: wrap;
+}
+
+.buyUnitRow .editLabel {
+  flex: 1 1 8rem;
+}
+
+.buyUnitNote {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-muted);
+}
+
+.buyUnitNote:empty {
+  display: none;
+}
+
 .editLabel {
   flex: 1;
   display: flex;

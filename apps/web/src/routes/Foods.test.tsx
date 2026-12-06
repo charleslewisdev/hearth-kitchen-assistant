@@ -15,6 +15,7 @@ vi.mock('../lib/trpc', () => ({
       remove: { useMutation: vi.fn() },
       removeUnused: { useMutation: vi.fn() },
       setAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      setBuyUnit: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
   },
 }));
@@ -147,6 +148,61 @@ describe('Foods', () => {
     render(<Foods />);
     fireEvent.click(screen.getByLabelText('Always have salt'));
     expect(mark).toHaveBeenCalledWith({ id: 'f9', alwaysHave: false });
+  });
+
+  it('sets how the store sells a food (D77)', () => {
+    const save = vi.fn();
+    (trpc.food.setBuyUnit.useMutation as unknown as Mock).mockReturnValue({
+      mutate: save,
+      isPending: false,
+      isError: false,
+    });
+    render(<Foods />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[1]!);
+    fireEvent.change(screen.getByLabelText('Buy it by'), { target: { value: 'bunch' } });
+    fireEvent.change(screen.getByLabelText('One bunch holds'), { target: { value: '1.5' } });
+    fireEvent.change(screen.getByLabelText('Measured in'), { target: { value: 'cup' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(save).toHaveBeenCalledWith({
+      id: 'f2',
+      buyUnit: { unit: 'bunch', size: 1.5, of: 'cup' },
+    });
+  });
+
+  it('marks Hearth’s suggestion as unsaved, and keeps a unit from being measured in itself', () => {
+    const save = vi.fn();
+    (trpc.food.setBuyUnit.useMutation as unknown as Mock).mockReturnValue({
+      mutate: save,
+      isPending: false,
+      isError: false,
+    });
+    (trpc.food.all.useQuery as unknown as Mock).mockReturnValue({
+      data: [
+        {
+          id: 'f9',
+          name: 'eggs',
+          normalizedName: 'egg',
+          department: 'Dairy',
+          alwaysHave: false,
+          needNext: false,
+          buyUnit: null,
+          uses: 2,
+        },
+      ],
+      isLoading: false,
+      isError: false,
+    });
+    render(<Foods />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByLabelText('Buy it by')).toHaveValue('dozen');
+    expect(screen.getByText('Suggested by Hearth. Save to use it.')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Measured in'), { target: { value: 'jar' } });
+    fireEvent.change(screen.getByLabelText('Buy it by'), { target: { value: 'jar' } });
+    expect(screen.getByLabelText('Measured in')).toHaveValue('');
+
+    fireEvent.change(screen.getByLabelText('One jar holds'), { target: { value: '20000' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
   it('filters by name', () => {

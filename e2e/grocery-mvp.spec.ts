@@ -93,8 +93,11 @@ test('grocery mvp happy path: recipe -> list -> staple -> check off', async ({ p
   const brothItem = page.getByRole('listitem').filter({ hasText: 'broth' });
   await expect(brothItem).toBeVisible();
   await expect(brothItem).toContainText('4 cups');
-  // The list buys the high end of the range: 3 cloves for 4, doubled.
-  await expect(page.getByRole('listitem').filter({ hasText: 'garlic' })).toContainText('6');
+  // The list buys the high end of the range: 3 cloves for 4, doubled. Garlic is bought by the
+  // head (D77), so the line shows 1 head and keeps the 6 cloves it stands for.
+  await expect(
+    page.getByRole('button', { name: '1 head (6 cloves), change amount of garlic' }),
+  ).toBeVisible();
 
   // 6. Add a manual staple via the add bar.
   await page.getByLabel('Add a staple').fill('paper towels');

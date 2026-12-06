@@ -12,7 +12,7 @@ import {
   quantityToBuy,
   type ScalingMode,
 } from '@hearth/shared';
-import type { ListAmount } from '@hearth/shared';
+import type { BuyUnit, ListAmount } from '@hearth/shared';
 import {
   shoppingList,
   shoppingListItem,
@@ -22,7 +22,7 @@ import {
   type ShoppingList,
 } from '../db/schema';
 import { withHousehold, type Tx } from './tenant';
-import { findOrCreateFood } from './foods';
+import { findOrCreateFood, toBuyUnit } from './foods';
 
 export type ItemSource = 'recipe' | 'manual';
 
@@ -44,6 +44,8 @@ export interface ShoppingItem {
   source: ItemSource;
   sourceRecipeId: string | null;
   position: number;
+  // How the store sells the food, for showing the amount in it (D77); null for none.
+  buyUnit: BuyUnit | null;
 }
 
 // A food named beside the list rather than on it (D65).
@@ -74,7 +76,10 @@ export interface ItemPatch {
 
 // Map a raw DB row to the client shape, coercing the numeric quantity string to a
 // number (or null). Single place the string<->number boundary is crossed on read.
-function toItem(row: typeof shoppingListItem.$inferSelect): ShoppingItem {
+function toItem(
+  row: typeof shoppingListItem.$inferSelect,
+  buyUnit: BuyUnit | null = null,
+): ShoppingItem {
   return {
     id: row.id,
     householdId: row.householdId,
@@ -89,6 +94,7 @@ function toItem(row: typeof shoppingListItem.$inferSelect): ShoppingItem {
     source: row.source,
     sourceRecipeId: row.sourceRecipeId,
     position: row.position,
+    buyUnit,
   };
 }
 
@@ -117,8 +123,14 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
   const list = await getOrCreateList(tx, householdId);
 
   const rows = await tx
-    .select()
+    .select({
+      item: shoppingListItem,
+      buyUnit: food.buyUnit,
+      buyUnitSize: food.buyUnitSize,
+      buyUnitOf: food.buyUnitOf,
+    })
     .from(shoppingListItem)
+    .leftJoin(food, eq(food.id, shoppingListItem.foodId))
     .where(and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.listId, list.id)))
     .orderBy(
       sql`${shoppingListItem.department} asc nulls last`,
@@ -126,7 +138,9 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       asc(shoppingListItem.name),
     );
 
-  const items = rows.map(toItem);
+  const items = rows.map((r) =>
+    toItem(r.item, toBuyUnit(r.buyUnit, r.buyUnitSize, r.buyUnitOf)),
+  );
   const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
   const marked = await tx
     .select({
