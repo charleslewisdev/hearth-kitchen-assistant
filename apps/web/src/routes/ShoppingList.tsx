@@ -39,6 +39,8 @@ type Item = {
   position: number;
   // Missing on a list kept on this phone from before buy units (D77).
   buyUnit?: BuyUnit | null;
+  // Which recipes need how much (D63); missing on a list kept from before shares existed.
+  shares?: Array<{ recipeId: string; title: string; quantity: number | null; unit: string | null }>;
 };
 
 // Compose the "2 cups", "1 cup", "3" amount prefix. Empty when no quantity. A counted item
@@ -56,6 +58,23 @@ function shownAmount(item: Pick<Item, 'quantity' | 'unit' | 'buyUnit'>): string 
   return bought
     ? listAmountText(bought.quantity, bought.unit)
     : amountLabel(item.quantity, item.unit);
+}
+
+/**
+ * A line's recipe shares, one entry per recipe with its amounts joined ("1 cup + 2 tbsp"). They
+ * say what each recipe needs, in its own units, which a hand edit of the line does not change.
+ */
+function byRecipe(
+  shares: NonNullable<Item['shares']>,
+): Array<{ recipeId: string; title: string; amounts: string }> {
+  const out: Array<{ recipeId: string; title: string; amounts: string[] }> = [];
+  for (const share of shares) {
+    let entry = out.find((e) => e.recipeId === share.recipeId);
+    if (!entry) out.push((entry = { recipeId: share.recipeId, title: share.title, amounts: [] }));
+    const amount = amountLabel(share.quantity, share.unit);
+    if (amount) entry.amounts.push(amount);
+  }
+  return out.map((e) => ({ ...e, amounts: e.amounts.join(' + ') }));
 }
 
 /** What an amount edit sends: the text typed, and the amount the item had when the edit began. */
@@ -188,6 +207,7 @@ export function ShoppingList() {
         source: 'manual',
         sourceRecipeId: null,
         buyUnit: null,
+        shares: [],
         position: Number.MAX_SAFE_INTEGER,
       },
     ]),
@@ -260,6 +280,7 @@ export function ShoppingList() {
           source: 'manual',
           sourceRecipeId: null,
           buyUnit: null,
+          shares: [],
           position: Number.MAX_SAFE_INTEGER,
         },
       ],
@@ -632,6 +653,9 @@ function ItemRow({
   food: FoodActions;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const shares = item.shares ?? [];
+  // Detail on request (D63): the ⋯ opens what this line is for and what can be done with it.
+  const hasMenu = food !== null || shares.length > 0;
   // Added on this phone and not yet confirmed: the server has no id for it to tick or remove.
   const pending = item.id.startsWith(PENDING_PREFIX);
   const amount = shownAmount(item);
@@ -692,7 +716,7 @@ function ItemRow({
         >
           ×
         </button>
-        {food && (
+        {hasMenu && (
           <button
             type="button"
             className={styles.menuButton}
@@ -705,20 +729,35 @@ function ItemRow({
           </button>
         )}
       </div>
-      {food && menuOpen && (
+      {hasMenu && menuOpen && (
         <div className={styles.menu}>
-          <button
-            type="button"
-            className={styles.menuAction}
-            onClick={() => {
-              setMenuOpen(false);
-              food.onAlwaysHave();
-            }}
-          >
-            We always have this
-          </button>
+          {shares.length > 0 && (
+            <div className={styles.shares}>
+              <p className={styles.sharesTitle}>Needed for</p>
+              <ul className={styles.sharesList}>
+                {byRecipe(shares).map(({ recipeId, title, amounts }) => (
+                  <li key={recipeId}>
+                    {title}
+                    {amounts && ` (${amounts})`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {food && (
+            <button
+              type="button"
+              className={styles.menuAction}
+              onClick={() => {
+                setMenuOpen(false);
+                food.onAlwaysHave();
+              }}
+            >
+              We always have this
+            </button>
+          )}
           {/* Only on a bought line: one still to buy is already on its way home. */}
-          {done && (
+          {food && done && (
             <button
               type="button"
               className={styles.menuAction}

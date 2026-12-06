@@ -16,6 +16,7 @@ import type { BuyUnit, ListAmount } from '@hearth/shared';
 import {
   shoppingList,
   shoppingListItem,
+  shoppingListItemSource,
   recipe,
   recipeIngredient,
   food,
@@ -46,6 +47,15 @@ export interface ShoppingItem {
   position: number;
   // How the store sells the food, for showing the amount in it (D77); null for none.
   buyUnit: BuyUnit | null;
+  // Which recipes need how much of it, in their own units (D63); empty for a typed line.
+  shares: ItemShare[];
+}
+
+export interface ItemShare {
+  recipeId: string;
+  title: string;
+  quantity: number | null;
+  unit: string | null;
 }
 
 // A food named beside the list rather than on it (D65).
@@ -95,6 +105,7 @@ function toItem(
     sourceRecipeId: row.sourceRecipeId,
     position: row.position,
     buyUnit,
+    shares: [],
   };
 }
 
@@ -138,9 +149,15 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       asc(shoppingListItem.name),
     );
 
-  const items = rows.map((r) =>
-    toItem(r.item, toBuyUnit(r.buyUnit, r.buyUnitSize, r.buyUnitOf)),
+  const shares = await sharesTx(
+    tx,
+    householdId,
+    rows.map((r) => r.item.id),
   );
+  const items = rows.map((r) => ({
+    ...toItem(r.item, toBuyUnit(r.buyUnit, r.buyUnitSize, r.buyUnitOf)),
+    shares: shares.get(r.item.id) ?? [],
+  }));
   const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
   const marked = await tx
     .select({
@@ -164,6 +181,52 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     onHand: marked.filter((f) => f.alwaysHave && !waiting.has(f.foodId)).map(plain),
     runningLow: marked.filter((f) => f.needNext).map(plain),
   };
+}
+
+// Each line's recipe shares, summed per recipe and unit. A share a servings change took down to
+// nothing is left out.
+async function sharesTx(
+  tx: Tx,
+  householdId: string,
+  itemIds: string[],
+): Promise<Map<string, ItemShare[]>> {
+  const byItem = new Map<string, ItemShare[]>();
+  if (itemIds.length === 0) return byItem;
+  const rows = await tx
+    .select({
+      itemId: shoppingListItemSource.itemId,
+      recipeId: shoppingListItemSource.recipeId,
+      title: recipe.title,
+      quantity: shoppingListItemSource.quantity,
+      unit: shoppingListItemSource.unit,
+    })
+    .from(shoppingListItemSource)
+    .innerJoin(recipe, eq(recipe.id, shoppingListItemSource.recipeId))
+    .where(
+      and(
+        eq(shoppingListItemSource.householdId, householdId),
+        inArray(shoppingListItemSource.itemId, itemIds),
+      ),
+    )
+    .orderBy(asc(recipe.title), asc(shoppingListItemSource.id));
+  for (const row of rows) {
+    let list = byItem.get(row.itemId);
+    if (!list) byItem.set(row.itemId, (list = []));
+    const same = list.find((s) => s.recipeId === row.recipeId && s.unit === row.unit);
+    const quantity = row.quantity === null ? null : Number(row.quantity);
+    if (!same) list.push({ recipeId: row.recipeId, title: row.title, quantity, unit: row.unit });
+    else if (quantity !== null) {
+      // "To taste" first and an amount later: the amount is what the recipe needs.
+      same.quantity = Math.round(((same.quantity ?? 0) + quantity) * 1000) / 1000;
+    }
+  }
+  for (const [id, list] of byItem) {
+    byItem.set(
+      id,
+      list.filter((s) => s.quantity === null || s.quantity > 0),
+    );
+  }
+  return byItem;
 }
 
 // The next `position` value for a new item in a list: (current max) + 1, or 0 for
@@ -395,26 +458,52 @@ export async function addCandidatesTx(
           unit: candidate.unit,
         }))
       ) {
+        await recordShareTx(tx, householdId, existing.id, candidate);
         continue;
       }
-      if (await mergeInFamily(tx, householdId, list.id, candidate)) continue;
+      const mergedInto = await mergeInFamily(tx, householdId, list.id, candidate);
+      if (mergedInto !== null) {
+        await recordShareTx(tx, householdId, mergedInto, candidate);
+        continue;
+      }
     }
 
-    await tx.insert(shoppingListItem).values({
-      householdId,
-      listId: list.id,
-      foodId: candidate.foodId,
-      name: candidate.name,
-      quantity: candidate.quantity == null ? null : String(candidate.quantity),
-      unit: candidate.unit,
-      note: null,
-      department: candidate.department,
-      checked: false,
-      source: 'recipe',
-      sourceRecipeId: candidate.sourceRecipeId,
-      position: position++,
-    });
+    const [inserted] = await tx
+      .insert(shoppingListItem)
+      .values({
+        householdId,
+        listId: list.id,
+        foodId: candidate.foodId,
+        name: candidate.name,
+        quantity: candidate.quantity == null ? null : String(candidate.quantity),
+        unit: candidate.unit,
+        note: null,
+        department: candidate.department,
+        checked: false,
+        source: 'recipe',
+        sourceRecipeId: candidate.sourceRecipeId,
+        position: position++,
+      })
+      .returning({ id: shoppingListItem.id });
+    await recordShareTx(tx, householdId, inserted!.id, candidate);
   }
+}
+
+// Note which recipe put how much on a line (D63), in the recipe line's unit. A negative amount
+// records a servings change that took some off.
+async function recordShareTx(
+  tx: Tx,
+  householdId: string,
+  itemId: string,
+  share: { sourceRecipeId: string; quantity: number | null; unit: string | null },
+): Promise<void> {
+  await tx.insert(shoppingListItemSource).values({
+    householdId,
+    itemId,
+    recipeId: share.sourceRecipeId,
+    quantity: share.quantity === null ? null : String(share.quantity),
+    unit: share.unit,
+  });
 }
 
 // Take `quantity` of a food in `unit` off the active list's unchecked recipe items: the item in
@@ -423,7 +512,12 @@ export async function addCandidatesTx(
 export async function subtractFromListTx(
   tx: Tx,
   householdId: string,
-  { foodId, quantity, unit }: { foodId: string; quantity: number; unit: string | null },
+  {
+    foodId,
+    quantity,
+    unit,
+    recipeId,
+  }: { foodId: string; quantity: number; unit: string | null; recipeId: string },
 ): Promise<void> {
   const list = await getOrCreateList(tx, householdId);
   const family = unitFamily(unit);
@@ -467,11 +561,19 @@ export async function subtractFromListTx(
       eq(shoppingListItem.id, row.id),
     );
     if (rest <= 0) await tx.delete(shoppingListItem).where(where);
-    else
+    else {
       await tx
         .update(shoppingListItem)
         .set({ quantity: String(rest) })
         .where(where);
+      // In the recipe's own unit, the one its share was added in, so the two net out even when
+      // the line has since merged into another unit (a tbsp recipe on a cup line).
+      await recordShareTx(tx, householdId, row.id, {
+        sourceRecipeId: recipeId,
+        quantity: -Math.round((take / toRow) * 1000) / 1000,
+        unit,
+      });
+    }
     left -= take / toRow;
   }
 }
@@ -480,15 +582,15 @@ export async function subtractFromListTx(
 // family (#17, D13): "4 tbsp flour" and "1 cup flour" become "1.25 cup flour". The item is kept in
 // `mergeUnit`'s choice, so its own amount is converted too, in the same statement and only while
 // it still has the unit it was read with. Volume never meets weight, and a count unit has no
-// family, so those stay separate rows. Returns whether it merged.
+// family, so those stay separate rows. Returns the item merged into, or null.
 async function mergeInFamily(
   tx: Tx,
   householdId: string,
   listId: string,
   candidate: Candidate,
-): Promise<boolean> {
+): Promise<string | null> {
   const family = unitFamily(candidate.unit);
-  if (family === null || candidate.foodId === null || candidate.quantity === null) return false;
+  if (family === null || candidate.foodId === null || candidate.quantity === null) return null;
   const [existing] = await tx
     .select({ id: shoppingListItem.id, unit: shoppingListItem.unit })
     .from(shoppingListItem)
@@ -505,12 +607,12 @@ async function mergeInFamily(
     )
     .orderBy(asc(shoppingListItem.position))
     .limit(1);
-  if (!existing?.unit) return false;
+  if (!existing?.unit) return null;
 
   const target = mergeUnit(existing.unit, candidate.unit!);
   const existingFactor = target === null ? null : unitFactor(existing.unit, target);
   const adding = target === null ? null : unitFactor(candidate.unit!, target);
-  if (target === null || existingFactor === null || adding === null) return false;
+  if (target === null || existingFactor === null || adding === null) return null;
 
   const updated = await tx
     .update(shoppingListItem)
@@ -528,7 +630,7 @@ async function mergeInFamily(
       ),
     )
     .returning({ id: shoppingListItem.id });
-  return updated.length > 0;
+  return updated[0]?.id ?? null;
 }
 
 // Add `quantity` to an item's amount in one statement, re-rounded to 3 dp the way `scale()`
@@ -822,6 +924,16 @@ export async function setItemAmount(
           unit: amount.unit,
         }))
       ) {
+        // The merged line carries both lines' recipe shares.
+        await tx
+          .update(shoppingListItemSource)
+          .set({ itemId: target.id })
+          .where(
+            and(
+              eq(shoppingListItemSource.householdId, householdId),
+              eq(shoppingListItemSource.itemId, row.id),
+            ),
+          );
         await tx
           .delete(shoppingListItem)
           .where(

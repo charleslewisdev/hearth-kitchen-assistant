@@ -421,6 +421,24 @@
   padding: 0 0 8px 40px;
 }
 
+.shares {
+  flex-basis: 100%;
+  font-size: 14px;
+  color: var(--color-text-muted);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.sharesTitle {
+  margin: 0 0 2px;
+  font-weight: 700;
+}
+
+.sharesList {
+  margin: 0;
+  padding-left: 18px;
+}
+
 .menuAction {
   flex-shrink: 0;
   min-height: 44px;

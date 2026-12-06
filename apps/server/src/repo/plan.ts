@@ -228,13 +228,14 @@ export async function buildListForWeek(
   });
 }
 
-// The total each food and unit comes to across candidates, for the ones that can be summed (a
-// Food and an amount); "to taste" and unmatched lines have nothing to take a difference of.
+// The total each food and unit comes to across candidates, per recipe they came from (a linked
+// dough and sauce each keep their own share of the flour, D63), for the ones that can be summed
+// (a Food and an amount); "to taste" and unmatched lines have nothing to take a difference of.
 function totals(candidates: Candidate[]): Map<string, { candidate: Candidate; quantity: number }> {
   const byKey = new Map<string, { candidate: Candidate; quantity: number }>();
   for (const c of candidates) {
     if (c.foodId === null || c.quantity === null) continue;
-    const key = `${c.foodId}::${c.unit ?? ''}`;
+    const key = `${c.foodId}::${c.unit ?? ''}::${c.sourceRecipeId}`;
     const seen = byKey.get(key);
     if (seen) seen.quantity += c.quantity;
     else byKey.set(key, { candidate: c, quantity: c.quantity });
@@ -289,6 +290,7 @@ export async function syncListServings(
             foodId: candidate.foodId!,
             quantity: -diff,
             unit: candidate.unit,
+            recipeId: candidate.sourceRecipeId,
           });
         }
       }

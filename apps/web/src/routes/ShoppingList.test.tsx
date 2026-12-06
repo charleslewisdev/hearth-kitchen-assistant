@@ -457,6 +457,34 @@ describe('an amount edit shows at once, and says when another phone got there fi
   });
 });
 
+describe('which recipes need a line (D63)', () => {
+  it('folds the recipes and their amounts behind the line’s ⋯', () => {
+    mockQuery([
+      makeItem({
+        name: 'broth',
+        quantity: 3,
+        unit: 'cup',
+        source: 'recipe',
+        shares: [
+          { recipeId: 'r1', title: 'Bean soup', quantity: 2, unit: 'cup' },
+          { recipeId: 'r2', title: 'Root stew', quantity: 1, unit: 'cup' },
+          { recipeId: 'r1', title: 'Bean soup', quantity: 1, unit: 'tbsp' },
+          { recipeId: 'r3', title: 'Salad', quantity: null, unit: null },
+        ],
+      }),
+    ]);
+    renderList();
+    expect(screen.queryByText(/Bean soup/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'More for broth' }));
+    expect(screen.getByText('Needed for')).toBeInTheDocument();
+    expect(screen.getByText('Bean soup (2 cups + 1 tbsp)')).toBeInTheDocument();
+    expect(screen.getByText('Root stew (1 cup)')).toBeInTheDocument();
+    expect(screen.getByText('Salad')).toBeInTheDocument();
+    // No food behind the line, so nothing to mark.
+    expect(screen.queryByRole('button', { name: 'We always have this' })).not.toBeInTheDocument();
+  });
+});
+
 describe('buy units (D77)', () => {
   it('shows the summed amount in the buy unit, and the recipe amount to a screen reader', () => {
     mockQuery([
