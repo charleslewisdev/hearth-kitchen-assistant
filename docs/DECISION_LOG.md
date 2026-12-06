@@ -2,7 +2,7 @@
 
 > **Append-only record** of locked decisions and *why*. When a decision changes, add a new entry that supersedes the old one (don't delete history). This is how the "why" survives across months and sessions.
 
-_Last updated: 2026-12-05 (decisions 63-77 added from the first real week planned in Hearth)_
+_Last updated: 2026-12-06 (D78: food naming)_
 
 | # | Date | Decision | Rationale | Supersedes |
 |---|---|---|---|---|
@@ -83,6 +83,7 @@ _Last updated: 2026-12-05 (decisions 63-77 added from the first real week planne
 | 75 | 2026-12-05 | **Suggestions start from a tag vocabulary and synonym map**; a language model is researched, not built, until that vocabulary exists | Most requests ("a chocolate dessert", "fill my plan") are search over good tags; D14 keeps core flows model-free | D14 (defers its optional model tier) |
 | 76 | 2026-12-05 | **Build shopping list adds every unlisted planned meal from today forward**, across weeks, and reports how many earlier unlisted meals it skipped | Households shop for 3 or 5 days at a time, not calendar weeks; a dinner today plus next week needed two builds | D44 (refines: was one week per build) |
 | 77 | 2026-12-05 | **List lines show store units and leave prep notes off.** A food can carry a buy unit (head, bunch, dozen); amounts stay stored in recipe units and convert for display after summing. Build no longer copies the recipe line's note to the list | "16 cloves garlic" and "peeled and cut in half" are recipe language, not shopping language; storing recipe units keeps D54, D58 and D61 working unchanged | D44 (refines: notes no longer copied) |
+| 78 | 2026-12-06 | **Food naming sets aside brands and how a food was raised, and keeps words that change the product.** Sourcing words (organic, pasture-raised, free-range, grass-fed, cage-free, wild-caught) and a leading brand name move to the ingredient's note; unsalted, salted, shredded and smoked stay in the name. Brands come from a shipped list anyone can extend plus a per-household list on the Foods page. Foods that still look alike are offered for merging; a dismissed pair is not offered again | The earlier parser rule (a word that changes what you buy stays) still holds for the product, while a brand is a preference (D69) and sourcing rarely changes which shelf; the owner chose this over collapsing every butter into one | D77 (settles its food-identity example) |
 
 ## Pending decisions
 

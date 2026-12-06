@@ -14,7 +14,10 @@
  * Words that describe the food without changing what you buy. Deliberately absent, because they
  * do change it: dried, ground, smoked, frozen, crushed, salted, unsalted, whole, heavy, sour,
  * brown, dark, light, sweet, hot, the colours, extra-virgin, low-sodium, toasted, roasted,
- * shredded, firm, raw, lean, organic, flaky, full-fat.
+ * shredded, firm, raw, lean, flaky, full-fat.
+ *
+ * How a food was raised or grown is here too (decided 2026-12-06, D77): pasture-raised eggs and
+ * organic eggs are eggs on the list, with the word kept in the note, so one line holds them.
  */
 const DESCRIPTORS = new Set([
   // size
@@ -32,6 +35,20 @@ const DESCRIPTORS = new Set([
   'jumbo',
   'baby',
   'big',
+  // how it was raised or grown
+  'organic',
+  'pasture-raised',
+  'free-range',
+  'cage-free',
+  'grass-fed',
+  'grass-finished',
+  'wild-caught',
+  'farm-raised',
+  'hormone-free',
+  'antibiotic-free',
+  'non-gmo',
+  'local',
+  'locally-grown',
   // freshness
   'fresh',
   'ripe',
@@ -91,6 +108,13 @@ const DESCRIPTOR_PAIRS = new Set([
   'ice cold',
   'room temperature',
   'day old',
+  'pasture raised',
+  'free range',
+  'cage free',
+  'grass fed',
+  'grass finished',
+  'wild caught',
+  'farm raised',
 ]);
 
 /**

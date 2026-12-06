@@ -508,3 +508,28 @@ describe('pints, quarts, gallons and fluid ounces', () => {
     expect(parseIngredientLine('2 fl bananas').unit).toBeNull();
   });
 });
+
+describe('how a food was raised moves to the note (D77)', () => {
+  it.each([
+    ['12 pasture-raised eggs', 'eggs', 'pasture-raised'],
+    ['1 lb organic chicken breast', 'chicken breast', 'organic'],
+    ['2 cups free-range chicken broth', 'chicken broth', 'free-range'],
+    ['1 lb grass fed ground beef', 'ground beef', 'grass fed'],
+    ['6 large organic eggs', 'eggs', 'large organic'],
+  ])('%j is %j', (line, foodName, note) => {
+    const parsed = parseIngredientLine(line);
+    expect(parsed.foodName).toBe(foodName);
+    expect(parsed.note).toContain(note);
+  });
+
+  it.each([
+    ['1 cup unsalted butter', 'unsalted butter'],
+    ['1 cup shredded cheddar', 'shredded cheddar'],
+    ['1 cup egg whites', 'egg whites'],
+    ['8 oz cream cheese', 'cream cheese'],
+    ['2 sweet potatoes', 'sweet potatoes'],
+    ['4 oz smoked salmon', 'smoked salmon'],
+  ])('keeps a word that changes what you buy: %j', (line, foodName) => {
+    expect(parseIngredientLine(line).foodName).toBe(foodName);
+  });
+});

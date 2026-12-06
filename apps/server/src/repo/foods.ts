@@ -4,11 +4,13 @@ import {
   normalizeFoodName,
   departmentFor,
   defaultBuyUnit,
+  foodIdentity,
   STARTER_STAPLES,
   type BuyUnit,
 } from '@hearth/shared';
 import {
   food,
+  foodMergeDismissal,
   householdSettings,
   recipeIngredient,
   shoppingListItem,
@@ -16,6 +18,7 @@ import {
 } from '../db/schema';
 import { FOOD_NAME_TAKEN_MESSAGE } from '../messages';
 import { withHousehold } from './tenant';
+import { householdBrandsTx } from './brands';
 import type { Tx } from './tenant';
 
 // Find the canonical `food` row for a raw user-entered name within a household,
@@ -401,5 +404,84 @@ export async function setBuyUnit(
       .update(food)
       .set(buyUnitColumns(buy))
       .where(and(eq(food.householdId, householdId), eq(food.id, id)));
+  });
+}
+
+export interface MergeSuggestion {
+  from: { id: string; name: string; uses: number };
+  into: { id: string; name: string; uses: number };
+}
+
+// Foods that look like one food once brand, descriptors and how it was raised are set aside
+// (D77), each offered for folding into the plainest of its group: the one already named as the
+// group is, else the one most recipe lines use. A pair the cook said no to is not offered again.
+export async function mergeSuggestions(householdId: string): Promise<MergeSuggestion[]> {
+  return withHousehold(householdId, async (tx) => {
+    const rows = await tx
+      .select({
+        id: food.id,
+        name: food.name,
+        normalizedName: food.normalizedName,
+        uses: count(recipeIngredient.id),
+      })
+      .from(food)
+      .leftJoin(recipeIngredient, eq(recipeIngredient.foodId, food.id))
+      .where(eq(food.householdId, householdId))
+      .groupBy(food.id)
+      .orderBy(asc(food.normalizedName), asc(food.id));
+    const brands = await householdBrandsTx(tx, householdId);
+    const dismissed = new Set(
+      (
+        await tx
+          .select({ from: foodMergeDismissal.fromFoodId, into: foodMergeDismissal.intoFoodId })
+          .from(foodMergeDismissal)
+          .where(eq(foodMergeDismissal.householdId, householdId))
+      ).map((d) => `${d.from}:${d.into}`),
+    );
+
+    const groups = new Map<string, Array<(typeof rows)[number] & { uses: number }>>();
+    for (const row of rows) {
+      const key = foodIdentity(row.name, brands);
+      if (key === '') continue;
+      const group = groups.get(key) ?? [];
+      group.push({ ...row, uses: Number(row.uses) });
+      groups.set(key, group);
+    }
+
+    const suggestions: MergeSuggestion[] = [];
+    for (const [key, group] of groups) {
+      if (group.length < 2) continue;
+      const into = [...group].sort(
+        (x, y) =>
+          Number(y.normalizedName === key) - Number(x.normalizedName === key) ||
+          y.uses - x.uses ||
+          x.name.length - y.name.length ||
+          x.id.localeCompare(y.id),
+      )[0]!;
+      for (const from of group) {
+        if (from.id === into.id || dismissed.has(`${from.id}:${into.id}`)) continue;
+        suggestions.push({
+          from: { id: from.id, name: from.name, uses: from.uses },
+          into: { id: into.id, name: into.name, uses: into.uses },
+        });
+      }
+    }
+    return suggestions;
+  });
+}
+
+// "Not the same": stop suggesting that `fromId` be merged into `intoId`.
+export async function dismissMergeSuggestion(
+  householdId: string,
+  fromId: string,
+  intoId: string,
+): Promise<void> {
+  return withHousehold(householdId, async (tx) => {
+    await ownFood(tx, householdId, fromId);
+    await ownFood(tx, householdId, intoId);
+    await tx
+      .insert(foodMergeDismissal)
+      .values({ householdId, fromFoodId: fromId, intoFoodId: intoId })
+      .onConflictDoNothing();
   });
 }

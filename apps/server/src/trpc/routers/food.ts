@@ -4,6 +4,8 @@ import { BUY_UNITS, CANONICAL_UNITS, DEPARTMENTS } from '@hearth/shared';
 import {
   answerStarterStaples,
   deleteAllUnusedFoods,
+  dismissMergeSuggestion,
+  mergeSuggestions,
   deleteUnusedFood,
   listFoods,
   mergeFoods,
@@ -15,6 +17,7 @@ import {
   starterStaplesOffer,
 } from '../../repo/foods';
 import { MAX_SEARCH_LENGTH } from './recipe';
+import { addBrand, listBrands, removeBrand } from '../../repo/brands';
 
 export const foodRouter = router({
   /**
@@ -73,6 +76,21 @@ export const foodRouter = router({
       }),
     )
     .mutation(({ ctx, input }) => setBuyUnit(ctx.householdId, input.id, input.buyUnit)),
+  // Foods that look like one food (D77), and "not the same" for a pair.
+  mergeSuggestions: protectedProcedure.query(({ ctx }) => mergeSuggestions(ctx.householdId)),
+  dismissMerge: protectedProcedure
+    .input(z.object({ fromId: z.string().uuid(), intoId: z.string().uuid() }))
+    .mutation(({ ctx, input }) =>
+      dismissMergeSuggestion(ctx.householdId, input.fromId, input.intoId),
+    ),
+  // The household's own brand names, taken off the front of food names (D77).
+  brands: protectedProcedure.query(({ ctx }) => listBrands(ctx.householdId)),
+  addBrand: protectedProcedure
+    .input(z.object({ name: z.string().trim().min(1).max(60) }))
+    .mutation(({ ctx, input }) => addBrand(ctx.householdId, input.name)),
+  removeBrand: protectedProcedure
+    .input(z.object({ id: z.string().uuid() }))
+    .mutation(({ ctx, input }) => removeBrand(ctx.householdId, input.id)),
   // The starter set offered at the first Build shopping list, and the cook's answer to it.
   starterStaples: protectedProcedure.query(({ ctx }) => starterStaplesOffer(ctx.householdId)),
   answerStarterStaples: protectedProcedure
