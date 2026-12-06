@@ -189,14 +189,18 @@ export async function removeEntry(householdId: string, id: string): Promise<bool
   });
 }
 
-// Build shopping list (D44): add every entry of the week that is not on the list yet, and mark
-// it, in one transaction, so a second build adds only what is new. Foods marked Running low go on
+// How far back Build shopping list looks for earlier meals it skips, to say so (D76). Older ones
+// are plans that were never shopped for, and naming them every time would only be noise.
+export const SKIPPED_LOOKBACK_DAYS = 7;
+
+// Build shopping list (D44, D76): add every entry from `today` on, in any week, that is not on the
+// list yet, and mark it, in one transaction, so a second build adds only what is new. Foods marked Running low go on
 // too, and their marks clear, even when no meal is new (D65). Entries lock with FOR UPDATE
 // SKIP LOCKED so two people tapping at once cannot both add the same meal.
-export async function buildListForWeek(
+export async function buildListFromToday(
   householdId: string,
-  start: string,
-): Promise<{ added: number; runningLow: number }> {
+  today: string,
+): Promise<{ added: number; runningLow: number; skipped: number }> {
   return withHousehold(householdId, async (tx) => {
     const pending = await tx
       .select({
@@ -208,8 +212,7 @@ export async function buildListForWeek(
       .where(
         and(
           eq(mealPlanEntry.householdId, householdId),
-          gte(mealPlanEntry.planDate, start),
-          lt(mealPlanEntry.planDate, addDays(start, DAYS_PER_WEEK)),
+          gte(mealPlanEntry.planDate, today),
           isNull(mealPlanEntry.addedToListAt),
         ),
       )
@@ -224,7 +227,8 @@ export async function buildListForWeek(
         .where(and(eq(mealPlanEntry.householdId, householdId), eq(mealPlanEntry.id, entry.id)));
     }
     const runningLow = await addRunningLowTx(tx, householdId);
-    return { added: pending.length, runningLow };
+    const { skipped } = await countsTx(tx, householdId, today);
+    return { added: pending.length, runningLow, skipped };
   });
 }
 
@@ -303,4 +307,35 @@ export async function syncListServings(
       .where(and(eq(mealPlanEntry.householdId, householdId), eq(mealPlanEntry.id, id)));
     return oneEntryTx(tx, householdId, id);
   });
+}
+
+// Unlisted meals from `today` on, which a build would add, and earlier ones from the past week,
+// which it skips (D76).
+async function countsTx(
+  tx: Tx,
+  householdId: string,
+  today: string,
+): Promise<{ toAdd: number; skipped: number }> {
+  const [row] = await tx
+    .select({
+      toAdd: sql<number>`count(*) filter (where ${mealPlanEntry.planDate} >= ${today})`,
+      skipped: sql<number>`count(*) filter (where ${mealPlanEntry.planDate} < ${today})`,
+    })
+    .from(mealPlanEntry)
+    .where(
+      and(
+        eq(mealPlanEntry.householdId, householdId),
+        isNull(mealPlanEntry.addedToListAt),
+        gte(mealPlanEntry.planDate, addDays(today, -SKIPPED_LOOKBACK_DAYS)),
+      ),
+    );
+  return { toAdd: Number(row?.toAdd ?? 0), skipped: Number(row?.skipped ?? 0) };
+}
+
+// What Build shopping list would do now: meals it would add, and earlier ones it would skip.
+export async function toBuild(
+  householdId: string,
+  today: string,
+): Promise<{ toAdd: number; skipped: number }> {
+  return withHousehold(householdId, (tx) => countsTx(tx, householdId, today));
 }

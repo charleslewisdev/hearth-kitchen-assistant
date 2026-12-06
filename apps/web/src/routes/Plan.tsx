@@ -67,7 +67,11 @@ export function Plan() {
   const [offering, setOffering] = useState(false);
 
   const utils = trpc.useUtils();
-  const invalidate = () => utils.plan.week.invalidate();
+  // The week on screen, and what Build shopping list would add, which any plan change can move.
+  const invalidate = () =>
+    Promise.all([utils.plan.week.invalidate(), utils.plan.toBuild.invalidate()]);
+  // Build adds every unlisted meal from today on, in any week (D76), so it counts them on its own.
+  const toBuild = trpc.plan.toBuild.useQuery({ today });
   const week = trpc.plan.week.useQuery(
     { date: anchor },
     { placeholderData: (previous) => previous },
@@ -144,7 +148,7 @@ export function Plan() {
 
   const { start } = week.data;
   const entries: Entry[] = week.data.entries;
-  const pending = entries.filter((e) => !e.onList).length;
+  const pending = toBuild.data?.toAdd ?? 0;
   // Foods marked Running low go on with the next build, even when no meal is new (D65).
   // `?.` twice: a list kept on this phone from before Running low existed has no such field.
   const runningLow = list.data?.runningLow?.length ?? 0;
@@ -155,7 +159,7 @@ export function Plan() {
     // Asked once per household, and only when it has any of the starter foods to mark. Build waits
     // for the question to load; if it could not, the build goes ahead and the offer waits.
     if (starter.data && !starter.data.offered && starter.data.foods.length > 0) setOffering(true);
-    else build.mutate({ start });
+    else build.mutate({ today });
   }
   const days = weekDates(start);
 
@@ -235,7 +239,7 @@ export function Plan() {
             disabled={!canBuild || build.isPending || offering || starter.isPending}
             onClick={startBuild}
           >
-            Build shopping list{pending > 0 ? ` (${pending} new)` : ''}
+            Build shopping list{pending > 0 ? ` (${pending} from today)` : ''}
           </button>
         </div>
         {offering && starter.data && (
@@ -245,7 +249,7 @@ export function Plan() {
             onAnswered={() => {
               setOffering(false);
               void utils.food.starterStaples.invalidate();
-              build.mutate({ start });
+              build.mutate({ today });
             }}
           />
         )}
@@ -718,13 +722,29 @@ function MoveSheet({
 }
 
 /** What a build did, in one line. */
-export function builtMessage({ added, runningLow }: { added: number; runningLow: number }): string {
+export function builtMessage({
+  added,
+  runningLow,
+  skipped = 0,
+}: {
+  added: number;
+  runningLow: number;
+  skipped?: number;
+}): string {
   const meals = added === 1 ? '1 meal' : `${added} meals`;
   const low = runningLow === 1 ? '1 thing you were low on' : `${runningLow} things you were low on`;
-  if (added === 0 && runningLow === 0) return 'Everything this week is already on your list.';
-  if (runningLow === 0) return `Added ${meals} to your list.`;
-  if (added === 0) return `Added ${low} to your list.`;
-  return `Added ${meals} and ${low} to your list.`;
+  const main =
+    added === 0 && runningLow === 0
+      ? 'Everything from today on is already on your list.'
+      : runningLow === 0
+        ? `Added ${meals} to your list.`
+        : added === 0
+          ? `Added ${low} to your list.`
+          : `Added ${meals} and ${low} to your list.`;
+  // Earlier days are left off on purpose (D76); say so, so a missing meal is not a surprise.
+  if (skipped === 0) return main;
+  const earlier = skipped === 1 ? '1 earlier meal' : `${skipped} earlier meals`;
+  return `${main} Left off ${earlier} from the past week.`;
 }
 
 /**

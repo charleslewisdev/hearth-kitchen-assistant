@@ -21,7 +21,7 @@ import {
   markAlwaysHave,
   setChecked,
 } from './shopping';
-import { addEntry, buildListForWeek, getWeekStart, setWeekStart } from './plan';
+import { addEntry, buildListFromToday, getWeekStart, setWeekStart } from './plan';
 
 // A Sunday-start week, 2026-09-20..09-26.
 const SUN = '2026-09-20';
@@ -57,7 +57,7 @@ describe('always have (D65)', () => {
     await setAlwaysHave(a, await foodId(a, 'salt'), true);
     await addEntry(a, { date: SUN, meal: 'dinner', recipeId: id, servings: 2 });
 
-    await buildListForWeek(a, SUN);
+    await buildListFromToday(a, SUN);
     const list = await getActiveList(a);
     expect(names(list)).toEqual(['leeks', 'olive oil']);
     expect(list.onHand.map((f) => f.name)).toEqual(['salt']);
@@ -146,14 +146,14 @@ describe('running low (D65)', () => {
     await setNeedNext(a, salt, true);
     expect((await getActiveList(a)).runningLow.map((f) => f.name)).toEqual(['salt']);
 
-    const result = await buildListForWeek(a, SUN);
-    expect(result).toEqual({ added: 0, runningLow: 1 });
+    const result = await buildListFromToday(a, SUN);
+    expect(result).toEqual({ added: 0, runningLow: 1, skipped: 0 });
     const list = await getActiveList(a);
     expect(names(list)).toEqual(['salt']);
     expect(list.runningLow).toEqual([]);
 
     // Cleared: a second build adds nothing more.
-    await buildListForWeek(a, SUN);
+    await buildListFromToday(a, SUN);
     expect(names(await getActiveList(a))).toEqual(['salt']);
   });
 
@@ -165,7 +165,7 @@ describe('running low (D65)', () => {
     await setNeedNext(a, salt, true);
     await addEntry(a, { date: SUN, meal: 'dinner', recipeId: id, servings: 2 });
 
-    expect(await buildListForWeek(a, SUN)).toEqual({ added: 1, runningLow: 1 });
+    expect(await buildListFromToday(a, SUN)).toEqual({ added: 1, runningLow: 1, skipped: 0 });
     const list = await getActiveList(a);
     expect(list.items.filter((i) => i.foodId === salt)).toHaveLength(1);
     expect(list.onHand).toEqual([]);
@@ -178,8 +178,8 @@ describe('running low (D65)', () => {
     await setNeedNext(a, leek, true);
     await addEntry(a, { date: SUN, meal: 'dinner', recipeId: id, servings: 2 });
 
-    const result = await buildListForWeek(a, SUN);
-    expect(result).toEqual({ added: 1, runningLow: 0 });
+    const result = await buildListFromToday(a, SUN);
+    expect(result).toEqual({ added: 1, runningLow: 0, skipped: 0 });
     const list = await getActiveList(a);
     expect(list.items.filter((i) => i.foodId === leek)).toHaveLength(1);
     expect(list.runningLow).toEqual([]);
@@ -193,7 +193,7 @@ describe('running low (D65)', () => {
     await setChecked(a, bought.id, true);
     await setNeedNext(a, salt, true);
 
-    await buildListForWeek(a, SUN);
+    await buildListFromToday(a, SUN);
     const lines = (await getActiveList(a)).items.filter((i) => i.foodId === salt);
     expect(lines.map((i) => i.checked).sort()).toEqual([false, true]);
   });
@@ -205,7 +205,7 @@ describe('running low (D65)', () => {
     // The list exists first, so both builds write to one list: without the lock both would read
     // the mark, find no salt line, and add one each.
     await getActiveList(a);
-    await Promise.all([buildListForWeek(a, SUN), buildListForWeek(a, SUN)]);
+    await Promise.all([buildListFromToday(a, SUN), buildListFromToday(a, SUN)]);
     expect(names(await getActiveList(a))).toEqual(['salt']);
   });
 });
@@ -283,7 +283,7 @@ describe('always have and running low across households', () => {
     const bList = await getActiveList(b);
     expect(bList.onHand).toEqual([]);
     expect(bList.runningLow).toEqual([]);
-    expect(await buildListForWeek(b, SUN)).toEqual({ added: 0, runningLow: 0 });
+    expect(await buildListFromToday(b, SUN)).toEqual({ added: 0, runningLow: 0, skipped: 0 });
     expect((await getActiveList(a)).runningLow.map((f) => f.foodId)).toEqual([aSalt]);
   });
 });

@@ -6,7 +6,7 @@ import { shoppingListItemSource } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe, deleteRecipe } from './recipes';
 import { addRecipeToList, getActiveList, setItemAmount } from './shopping';
-import { addEntry, buildListForWeek, syncListServings, updateEntry } from './plan';
+import { addEntry, buildListFromToday, syncListServings, updateEntry } from './plan';
 
 const SUN = '2026-09-20';
 
@@ -46,7 +46,7 @@ describe('which recipes need a list line (D63, D77)', () => {
     const a = await createHousehold();
     const { soup } = await twoRecipes(a);
     const entry = await addEntry(a, { date: SUN, meal: 'dinner', recipeId: soup.id, servings: 4 });
-    await buildListForWeek(a, SUN);
+    await buildListFromToday(a, SUN);
     let broth = (await getActiveList(a)).items.find((i) => i.name === 'broth')!;
     expect(broth.shares).toEqual([
       { recipeId: soup.id, title: 'Bean soup', quantity: 4, unit: 'cup' },
@@ -74,7 +74,7 @@ describe('which recipes need a list line (D63, D77)', () => {
       ingredientLines: ['1 cup flour'],
     });
     const entry = await addEntry(a, { date: SUN, meal: 'dinner', recipeId: soup.id, servings: 2 });
-    await buildListForWeek(a, SUN);
+    await buildListFromToday(a, SUN);
     await addRecipeToList(a, stew.id, 1);
     await updateEntry(a, entry.id, { servings: 1 });
     await syncListServings(a, entry.id, 'update');
@@ -96,7 +96,7 @@ describe('which recipes need a list line (D63, D77)', () => {
       ingredientLines: ['1 [[Dough]]', '1 [[Roux]]'],
     });
     const entry = await addEntry(a, { date: SUN, meal: 'dinner', recipeId: pie.id, servings: 2 });
-    await buildListForWeek(a, SUN);
+    await buildListFromToday(a, SUN);
     await updateEntry(a, entry.id, { servings: 1 });
     await syncListServings(a, entry.id, 'update');
     const flour = (await getActiveList(a)).items.find((i) => i.name === 'flour')!;
