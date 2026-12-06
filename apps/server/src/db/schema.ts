@@ -404,6 +404,9 @@ export const householdSettings = pgTable(
     weekStart: smallint('week_start').notNull().default(0),
     // When the starter set of always-have foods was offered, accepted or not; null until then.
     starterStaplesOfferedAt: timestamp('starter_staples_offered_at'),
+    // When foods filed under Other were looked up again with the department fix of #60; null until
+    // that one pass has run, so a food the cook later files under Other stays there.
+    departmentsRefiledAt: timestamp('departments_refiled_at'),
   },
   (t) => ({
     weekStartRange: check(

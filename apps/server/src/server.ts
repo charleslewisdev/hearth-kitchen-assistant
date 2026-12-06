@@ -1,5 +1,6 @@
 import { backfillAltMeasures } from './repo/alt-measures';
 import { backfillQuantityRanges } from './repo/quantity-ranges';
+import { backfillFoodDepartments } from './repo/food-departments';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -632,6 +633,8 @@ if (env.NODE_ENV !== 'test' && process.argv[1]?.endsWith('server.ts')) {
       if (filled > 0) app.log.info({ count: filled }, 'ingredient second measures filled in');
       const ranged = await backfillQuantityRanges();
       if (ranged > 0) app.log.info({ count: ranged }, 'ingredient quantity ranges filled in');
+      const refiled = await backfillFoodDepartments();
+      if (refiled > 0) app.log.info({ count: refiled }, 'foods filed under a department');
       await app.listen({ port: env.PORT, host: '0.0.0.0' });
     })
     .catch((err: unknown) => {

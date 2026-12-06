@@ -1,0 +1,1 @@
+ALTER TABLE "household_settings" ADD COLUMN "departments_refiled_at" timestamp;
