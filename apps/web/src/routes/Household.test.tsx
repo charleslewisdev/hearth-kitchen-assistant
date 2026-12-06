@@ -12,6 +12,9 @@ import { queryClient } from '../lib/query-client';
 // The planner setting has its own tests and its own procedures.
 vi.mock('./WeekStartSetting', () => ({ WeekStartSetting: () => null }));
 
+// The allergy settings have their own tests.
+vi.mock('./AllergenSettings', () => ({ AllergenSettings: () => null }));
+
 vi.mock('../lib/trpc', () => ({
   trpc: {
     useUtils: vi.fn(),

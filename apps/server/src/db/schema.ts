@@ -268,6 +268,41 @@ export const shoppingListItem = pgTable(
   (t) => ({ byList: index('shopping_list_item_list_idx').on(t.listId, t.position) }),
 );
 
+// How a household reacts to an allergen (D66): `avoid` any amount, or `check` larger amounts.
+export const allergenLevel = pgEnum('allergen_level', ['avoid', 'check']);
+
+// An allergen the household watches for in every meal (D66). `allergen_key` names one Hearth
+// knows (`ALLERGENS` in packages/shared); null for one the household defines by its own words.
+export const householdAllergen = pgTable(
+  'household_allergen',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: household(),
+    allergenKey: text('allergen_key'),
+    label: text('label').notNull(),
+    level: allergenLevel('level').notNull().default('avoid'),
+  },
+  (t) => ({
+    oneEach: uniqueIndex('household_allergen_label_idx').on(t.householdId, sql`lower(${t.label})`),
+  }),
+);
+
+// A word the household adds to one of its allergens ("dextrose" to corn).
+export const householdAllergenWord = pgTable(
+  'household_allergen_word',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: household(),
+    allergenId: uuid('allergen_id')
+      .notNull()
+      .references(() => householdAllergen.id, { onDelete: 'cascade' }),
+    word: text('word').notNull(),
+  },
+  (t) => ({
+    oneEach: uniqueIndex('household_allergen_word_idx').on(t.allergenId, t.word),
+  }),
+);
+
 // A brand name a household buys, beyond the ones Hearth ships (`BRANDS`, D78): taken off the
 // front of a food's name into the note, so "Acme Farms milk" is milk.
 export const householdBrand = pgTable(

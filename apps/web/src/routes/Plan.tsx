@@ -10,6 +10,8 @@ import {
 import { Link } from 'react-router-dom';
 import { addDays, formatQuantityRange, PLAN_MEALS, weekDates, type PlanMeal } from '@hearth/shared';
 import { trpc } from '../lib/trpc';
+import { AllergenBadges } from './AllergenBadges';
+import type { AllergenHit } from '@hearth/shared';
 import styles from './Plan.module.css';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { formatDay, localToday } from '../lib/dates';
@@ -18,6 +20,8 @@ import { useMediaQuery } from '../lib/useMediaQuery';
 
 // One entry as `plan.week` returns it (repo/plan.ts `PlanEntry`).
 type Entry = {
+  // Household allergens in the recipe (D66); missing on a week cached before they existed.
+  allergens?: AllergenHit[];
   id: string;
   date: string;
   meal: string;
@@ -209,6 +213,12 @@ export function Plan() {
   return (
     <section className={styles.screen}>
       <header className={styles.header}>
+        {/* A week cached before allergens were checked carries none: say so, never imply none. */}
+        {entries.some((e) => e.allergens === undefined) && (
+          <p className={styles.error} role="alert">
+            This week was loaded before allergy checks existed. Refresh the page to check it.
+          </p>
+        )}
         <div className={styles.headRow}>
           <h1 className={styles.title}>Plan</h1>
           <span className={styles.range}>{weekLabel(start)}</span>
@@ -461,7 +471,7 @@ function EntryRow({
     <li
       className={`${styles.entry}${drag ? ` ${styles.draggable}` : ''}${
         drag?.dragging ? ` ${styles.dragging}` : ''
-      }`}
+      }${entry.allergens?.some((h) => h.level === 'avoid') ? ` ${styles.entryAvoid}` : ''}`}
       {...dragProps}
     >
       <div className={styles.entryMain}>
@@ -475,6 +485,11 @@ function EntryRow({
         </Link>
         {entry.onList && <span className={styles.onList}>On list</span>}
       </div>
+      {entry.allergens && entry.allergens.length > 0 && (
+        <div className={styles.entryAllergens}>
+          <AllergenBadges hits={entry.allergens} />
+        </div>
+      )}
       <div className={styles.entryControls}>
         <div className={styles.stepper}>
           <button

@@ -45,8 +45,15 @@ export function RecipeEdit() {
   const existing = trpc.recipe.get.useQuery({ idOrSlug: slug ?? '' }, { enabled: isEdit });
   useDocumentTitle(isEdit ? (existing.data ? `Edit ${existing.data.title}` : null) : 'New recipe');
 
+  const allergenUtils = trpc.useUtils();
   const createMutation = trpc.recipe.create.useMutation();
-  const updateMutation = trpc.recipe.update.useMutation();
+  // A saved edit can add or remove an allergen line: the recipe and plan check again (D66).
+  const updateMutation = trpc.recipe.update.useMutation({
+    onSuccess: () => {
+      void allergenUtils.allergen.forRecipe.invalidate();
+      void allergenUtils.plan.week.invalidate();
+    },
+  });
   const mutation = isEdit ? updateMutation : createMutation;
   // Every recipe in the household, for the link picker and for showing what each link resolves
   // to. The Library asks the same question, so this is usually already cached.

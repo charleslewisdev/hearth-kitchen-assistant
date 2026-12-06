@@ -22,7 +22,7 @@ export async function restoreHouseholdCap(): Promise<void> {
 // Truncate all app tables between test runs. Order respects FKs via CASCADE.
 export async function resetDb(): Promise<void> {
   await pool.query(`
-    truncate table food_merge_dismissal, household_brand, shopping_list_item_source, import_draft_step, import_draft_ingredient, import_draft, meal_plan_entry, household_settings, shopping_list_item, shopping_list, recipe_tags, tag, recipe_step,
+    truncate table household_allergen_word, household_allergen, food_merge_dismissal, household_brand, shopping_list_item_source, import_draft_step, import_draft_ingredient, import_draft, meal_plan_entry, household_settings, shopping_list_item, shopping_list, recipe_tags, tag, recipe_step,
       recipe_ingredient, recipe, food,
       "member", "invitation", "organization", "session", "account", "verification", "user"
       restart identity cascade;
