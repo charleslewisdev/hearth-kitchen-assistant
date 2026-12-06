@@ -285,6 +285,13 @@ describe('Plan', () => {
     expect(screen.getByText('Contains shellfish (shrimp)')).toBeInTheDocument();
   });
 
+  it('says when the meals to build are in another week than the one on screen', () => {
+    mockWeek([entry({ onList: true })]);
+    useToBuild.mockReturnValue({ data: { toAdd: 4, skipped: 0, dates: ['2026-10-01'] } });
+    renderPlan();
+    expect(screen.getByText(/Includes a meal on .* and later\./)).toBeInTheDocument();
+  });
+
   it('disables build when everything is on the list', () => {
     mockWeek([entry({ onList: true })]);
     useToBuild.mockReturnValue({ data: { toAdd: 0, skipped: 0 } });

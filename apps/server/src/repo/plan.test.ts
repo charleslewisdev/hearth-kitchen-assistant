@@ -202,10 +202,10 @@ describe('plan repository: build shopping list', () => {
     // A month back is a plan never shopped for, not news.
     await addEntry(a, { date: '2026-08-20', meal: 'dinner', recipeId: soup.id, servings: 1 });
 
-    expect(await toBuild(a, WED)).toEqual({ toAdd: 2, skipped: 1 });
+    expect(await toBuild(a, WED)).toEqual({ toAdd: 2, skipped: 1, dates: [WED, '2026-09-29'] });
     expect(await buildListFromToday(a, WED)).toEqual({ added: 2, runningLow: 0, skipped: 1 });
     expect((await getActiveList(a)).items.find((i) => i.name === 'rice')?.quantity).toBe(2);
-    expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 1 });
+    expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 1, dates: [] });
   });
 
   it('counts skipped meals back exactly a week, and never ones already on the list', async () => {
@@ -214,10 +214,10 @@ describe('plan repository: build shopping list', () => {
     // Seven days before Wednesday is counted; eight is not.
     await addEntry(a, { date: '2026-09-16', meal: 'dinner', recipeId: soup.id, servings: 1 });
     await addEntry(a, { date: '2026-09-15', meal: 'dinner', recipeId: soup.id, servings: 1 });
-    expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 1 });
+    expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 1, dates: [] });
     // Built on the day it was planned, so it is on the list: not skipped any more.
     await buildListFromToday(a, '2026-09-16');
-    expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 0 });
+    expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 0, dates: [] });
   });
 
   it("does not build another household's entries", async () => {

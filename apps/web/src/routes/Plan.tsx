@@ -158,6 +158,7 @@ export function Plan() {
   const entries: Entry[] = week.data.entries;
   // Until the count loads, or if it cannot, the week on screen still says whether there is work.
   const pending = toBuild.data?.toAdd ?? entries.filter((e) => !e.onList && e.date >= today).length;
+  const elsewhere = (toBuild.data?.dates ?? []).filter((d) => !weekDates(start).includes(d));
   // Foods marked Running low go on with the next build, even when no meal is new (D65).
   // `?.` twice: a list kept on this phone from before Running low existed has no such field.
   const runningLow = list.data?.runningLow?.length ?? 0;
@@ -257,6 +258,14 @@ export function Plan() {
             Build shopping list{pending > 0 ? ` (${pending} from today)` : ''}
           </button>
         </div>
+        {/* The count spans every week; say when some of it is beyond the one on screen. */}
+        {elsewhere.length > 0 && (
+          <p className={styles.buildNote}>
+            Includes {elsewhere.length === 1 ? 'a meal' : 'meals'} on{' '}
+            {elsewhere.map(dayLabel).join(', ')}
+            {pending > (toBuild.data?.dates.length ?? 0) ? ' and later' : ''}.
+          </p>
+        )}
         {offering && starter.data && (
           <StarterStaples
             foods={starter.data.foods}
@@ -838,4 +847,13 @@ function StarterStaples({
       )}
     </div>
   );
+}
+
+/** "Thu, Dec 17" for a plan date. */
+function dayLabel(date: string): string {
+  return new Date(`${date}T12:00:00`).toLocaleDateString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
 }
