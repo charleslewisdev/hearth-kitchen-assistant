@@ -276,17 +276,21 @@ const MAX_SUFFIX_WORDS = 3;
  *   3. Fall back to the longest known TRAILING phrase of up to three words, so
  *      "boneless chicken" resolves to "chicken" and "extra-virgin olive oil" to
  *      "olive oil" rather than to "oil".
- *   4. Failing that, look again without what follows a comma and without trailing package words
- *      (D77), so "sharp cheddar, store brand block" finds "cheddar". A brand usually leads ("Acme
- *      butter"), which step 3 already handles.
+ *   Steps 2 and 3 run first on the name without what follows a comma and without trailing
+ *   package words (D77), so "sharp cheddar, store brand block" finds "cheddar" and "butter, or
+ *   oil" finds butter; then on the whole name. A brand usually leads ("Acme butter"), which
+ *   step 3 already handles.
  */
 export function departmentFor(foodName: string): Department | null {
-  const found = lookUpDepartment(normalizeFoodName(foodName));
-  if (found !== undefined) return found;
+  // The part before a comma first, so "butter, or oil" is filed by the butter, not the oil.
   const comma = foodName.indexOf(',');
   const words = normalizeFoodName(comma === -1 ? foodName : foodName.slice(0, comma)).split(' ');
   while (words.length > 1 && PACKAGE_WORDS.has(words[words.length - 1]!)) words.pop();
-  return lookUpDepartment(normalizeFoodName(words.join(' '))) ?? null;
+  return (
+    lookUpDepartment(normalizeFoodName(words.join(' '))) ??
+    lookUpDepartment(normalizeFoodName(foodName)) ??
+    null
+  );
 }
 
 /** How a food is packed or sized on the shelf, which says nothing about where it is shelved. */
@@ -311,8 +315,10 @@ const PACKAGE_WORDS: ReadonlySet<string> = new Set([
   'package',
   'packages',
   'brick',
+  'bricks',
   'wedge',
-  'loaf',
+  'wedges',
+  'packs',
   'family',
   'size',
   'value',

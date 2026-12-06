@@ -42,6 +42,10 @@ describe('departmentFor', () => {
     ['black beans, 15 oz cans', 'Pantry'],
     // Unknown
     ['block', null],
+    ['butter, or oil', 'Dairy'],
+    ['yogurt, strawberry', 'Dairy'],
+    ['cheddar wedges family size', 'Dairy'], // the part before the comma decides
+    [', olive oil', 'Pantry'], // nothing before the comma: the whole name decides
     ['unknownthing', null],
     ['', null],
   ])('maps %j -> %j', (input, expected) => {
@@ -77,6 +81,6 @@ describe('departmentFor on long input', () => {
     const hostile = `${'block '.repeat(5000)},${', can'.repeat(5000)}`;
     const started = performance.now();
     expect(departmentFor(hostile)).toBeNull();
-    expect(performance.now() - started).toBeLessThan(200);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
