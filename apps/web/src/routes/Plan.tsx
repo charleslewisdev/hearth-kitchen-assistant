@@ -213,6 +213,12 @@ export function Plan() {
   return (
     <section className={styles.screen}>
       <header className={styles.header}>
+        {/* A week cached before allergens were checked carries none: say so, never imply none. */}
+        {entries.some((e) => e.allergens === undefined) && (
+          <p className={styles.error} role="alert">
+            This week was saved on your phone before allergy checks. Refresh to check it.
+          </p>
+        )}
         <div className={styles.headRow}>
           <h1 className={styles.title}>Plan</h1>
           <span className={styles.range}>{weekLabel(start)}</span>
@@ -465,7 +471,7 @@ function EntryRow({
     <li
       className={`${styles.entry}${drag ? ` ${styles.draggable}` : ''}${
         drag?.dragging ? ` ${styles.dragging}` : ''
-      }`}
+      }${entry.allergens?.some((h) => h.level === 'avoid') ? ` ${styles.entryAvoid}` : ''}`}
       {...dragProps}
     >
       <div className={styles.entryMain}>
@@ -478,8 +484,12 @@ function EntryRow({
           {title}
         </Link>
         {entry.onList && <span className={styles.onList}>On list</span>}
-        <AllergenBadges hits={entry.allergens} />
       </div>
+      {entry.allergens && entry.allergens.length > 0 && (
+        <div className={styles.entryAllergens}>
+          <AllergenBadges hits={entry.allergens} />
+        </div>
+      )}
       <div className={styles.entryControls}>
         <div className={styles.stepper}>
           <button

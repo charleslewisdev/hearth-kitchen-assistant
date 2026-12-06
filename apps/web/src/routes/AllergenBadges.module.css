@@ -7,19 +7,47 @@
 .avoid,
 .check {
   display: inline-block;
-  padding: 2px 8px;
+  padding: 3px 10px;
   border-radius: var(--radius-pill);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 700;
 }
 
 .avoid {
-  background: var(--color-alarm-bg);
-  color: var(--color-alarm-text);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
 }
 
 .check {
   background: var(--color-flag-bg);
   color: var(--color-flag-text);
   border: 1px solid var(--color-flag-border);
+}
+
+.summaryAvoid,
+.summaryCheck,
+.failed {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+}
+
+.summaryAvoid {
+  border: 2px solid var(--color-danger-bg);
+}
+
+.summaryCheck {
+  border: 1px solid var(--color-flag-border);
+}
+
+.failed {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+  font-weight: 700;
+}
+
+.pending {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-muted);
 }

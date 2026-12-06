@@ -60,6 +60,7 @@ function entry(over: Record<string, unknown> = {}) {
     onList: false,
     listServings: null,
     recipe: { id: 'r1', slug: 'soup', title: 'Tomato Soup', servings: 4 },
+    allergens: [],
     ...over,
   };
 }
@@ -272,10 +273,16 @@ describe('Plan', () => {
     );
   });
 
+  it('says a week kept from before allergy checks has not been checked', () => {
+    mockWeek([entry({ allergens: undefined })]);
+    renderPlan();
+    expect(screen.getByRole('alert')).toHaveTextContent('before allergy checks');
+  });
+
   it('warns on a planned meal that names a household allergen (D66)', () => {
     mockWeek([entry({ allergens: [{ label: 'Shellfish', level: 'avoid', words: ['shrimp'] }] })]);
     renderPlan();
-    expect(screen.getByText('Contains shellfish')).toBeInTheDocument();
+    expect(screen.getByText('Contains shellfish (shrimp)')).toBeInTheDocument();
   });
 
   it('disables build when everything is on the list', () => {

@@ -50,6 +50,12 @@ export const ALLERGENS = {
       'cashew milk',
       'amaretto',
       'frangelico',
+      'mixed nut',
+      'nut',
+      'pesto',
+      'nougat',
+      'frangipane',
+      'hazelnut spread',
     ],
     not: ['water chestnut'],
   },
@@ -85,6 +91,16 @@ export const ALLERGENS = {
       'custard',
       'ice cream',
       'gelato',
+      'pecorino',
+      'gruyere',
+      'brie',
+      'gouda',
+      'ricotta salata',
+      'creamer',
+      'queso',
+      'burrata',
+      'provolone',
+      'swiss cheese',
     ],
     not: [
       'peanut butter',
@@ -105,7 +121,6 @@ export const ALLERGENS = {
       'rice milk',
       'cashew milk',
       'coconut yogurt',
-      'lemon curd',
       'bean curd',
     ],
   },
@@ -149,6 +164,21 @@ export const ALLERGENS = {
       'cracker',
       'soy sauce',
       'shoyu',
+      'penne',
+      'tamari',
+      'macaroni',
+      'orzo',
+      'ramen',
+      'udon',
+      'lasagna',
+      'fettuccine',
+      'linguine',
+      'rigatoni',
+      'fusilli',
+      'gnocchi',
+      'biscuit',
+      'pie crust',
+      'puff pastry',
     ],
     not: [
       'almond flour',
@@ -161,9 +191,7 @@ export const ALLERGENS = {
       'potato flour',
       'cassava flour',
       'rice noodle',
-      'corn tortilla',
       'buckwheat',
-      'tamari',
     ],
   },
   soy: {
@@ -205,6 +233,21 @@ export const ALLERGENS = {
       'worcestershire',
       'bonito',
       'dashi',
+      'codfish',
+      'swordfish',
+      'pollock',
+      'flounder',
+      'sole',
+      'mahi mahi',
+      'branzino',
+      'seafood',
+      'monkfish',
+      'whitefish',
+      'herring',
+      'caviar',
+      'roe',
+      'eel',
+      'sea bass',
     ],
     not: ['shellfish'],
   },
@@ -228,6 +271,22 @@ export const ALLERGENS = {
       'calamari',
       'octopus',
       'shrimp paste',
+      'crabmeat',
+      'scampi',
+      'langostino',
+      'abalone',
+      'krill',
+      'seafood',
+      'crabcake',
+      'crab cake',
+      'cuttlefish',
+      'cockle',
+      'crawdad',
+      'xo sauce',
+      'clamato',
+      'octopi',
+      'shellfish stock',
+      'seafood stock',
     ],
     not: ['oyster mushroom', 'crab apple'],
   },
@@ -259,6 +318,25 @@ export const ALLERGENS = {
       'cornflake',
       'baby corn',
       'creamed corn',
+      'powdered sugar',
+      'confectioners sugar',
+      "confectioner's sugar",
+      'icing sugar',
+      'baking powder',
+      'dextrose',
+      'maltodextrin',
+      'tostada',
+      'corn chip',
+      'tortilla chip',
+      'karo',
+      'hfcs',
+      'cornsyrup',
+      'glucose syrup',
+      'sweetcorn',
+      'cornbread',
+      'corn bread',
+      'corn muffin',
+      'grits',
     ],
     not: ['peppercorn', 'corned beef'],
   },
@@ -281,11 +359,16 @@ export interface AllergenToFind {
   words: readonly string[];
 }
 
-/** A match: which allergen, at which level, and the words in the text that named it. */
+/**
+ * A match: which allergen, at which level, and the words in the text that named it. `unchecked`
+ * marks an allergen Hearth could not look for (a key it no longer knows): a warning, never a
+ * silent "none found".
+ */
 export interface AllergenHit {
   label: string;
   level: AllergenLevel;
   words: string[];
+  unchecked?: boolean;
 }
 
 /** The longest phrase anywhere in the dictionary, in words; longer runs cannot match. */
@@ -309,10 +392,22 @@ function forms(word: string): string[] {
  * spaces and punctuation all separate, so "half-and-half" is three words. One pass over the
  * characters, so it stays linear on any input.
  */
+const INVISIBLE: ReadonlySet<string> = new Set([
+  '\u00ad',
+  '\u200b',
+  '\u200c',
+  '\u200d',
+  '\u2060',
+  '\ufeff',
+]);
+
 export function allergenWords(text: string): string[] {
   const words: string[] = [];
   let current = '';
-  for (const ch of text.toLowerCase().normalize('NFD')) {
+  // NFKD takes ligatures and full-width letters apart ("ﬂour" is "flour") as well as accents.
+  for (const ch of text.normalize('NFKD').toLowerCase()) {
+    // Soft hyphens and zero-width characters from a scraped page join, not split: "pea\u00adnut".
+    if (INVISIBLE.has(ch)) continue;
     // Accents fall away ("crème" is "creme"); letters and digits build a word.
     if (ch >= '̀' && ch <= 'ͯ') continue;
     if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) current += ch;
@@ -331,6 +426,33 @@ function phraseKey(phrase: string): string {
 }
 
 /**
+ * A phrase and its plural-free forms, so a word given as "cashews" still meets "1 cashew" in a
+ * recipe as well as "cashews".
+ */
+function phraseKeys(phrase: string): string[] {
+  const words = allergenWords(phrase);
+  if (words.length === 0) return [];
+  const head = words.slice(0, -1).join(' ');
+  return forms(words[words.length - 1]!).map((last) => (head === '' ? last : `${head} ${last}`));
+}
+
+/**
+ * Why a word a household adds could never match, or null when it can: Hearth reads plain Latin
+ * letters and digits (accents fall away), in phrases of up to six words.
+ */
+export function allergenWordProblem(word: string): string | null {
+  const words = allergenWords(word);
+  if (words.length === 0) return 'Use letters or numbers.';
+  if (words.length > MAX_PHRASE_WORDS) return `Use at most ${MAX_PHRASE_WORDS} words.`;
+  for (const ch of word.normalize('NFKD')) {
+    if (/\p{L}/u.test(ch) && !/[a-z]/i.test(ch)) {
+      return 'Hearth can only match plain letters a to z here, so spell it that way.';
+    }
+  }
+  return null;
+}
+
+/**
  * The allergens named in `text`, each with the words that named it. Throws for an allergen whose
  * key Hearth does not know, rather than reporting it absent.
  *
@@ -344,11 +466,13 @@ export function findAllergens(text: string, allergens: readonly AllergenToFind[]
     let entry: AllergenEntry | null = null;
     if (allergen.key !== null) {
       if (!isAllergenKey(allergen.key)) {
-        throw new Error('Unknown allergen');
+        // Fail closed for this one allergen: say it could not be checked, never "none".
+        hits.push({ label: allergen.label, level: allergen.level, words: [], unchecked: true });
+        continue;
       }
       entry = ALLERGENS[allergen.key];
     }
-    const want = new Set([...(entry?.words ?? []), ...allergen.words].map(phraseKey));
+    const want = new Set([...(entry?.words ?? []), ...allergen.words].flatMap(phraseKeys));
     want.delete('');
     const notWanted = new Set((entry?.not ?? []).map(phraseKey));
     if (want.size === 0) continue;
@@ -396,6 +520,10 @@ function matchesAny(run: string[], set: ReadonlySet<string>): string | null {
   for (const last of forms(run[run.length - 1]!)) {
     const phrase = head === '' ? last : `${head} ${last}`;
     if (set.has(phrase)) return phrase;
+  }
+  // Split or hyphenated spellings of a one-word name: "shell-fish", "pea nuts", "corn-bread".
+  if (run.length > 1 && run.length <= 3) {
+    for (const joined of forms(run.join(''))) if (set.has(joined)) return joined;
   }
   return null;
 }

@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { ALLERGENS, findAllergens, type AllergenKey, type AllergenToFind } from './allergens';
+import {
+  ALLERGENS,
+  allergenWordProblem,
+  findAllergens,
+  type AllergenKey,
+  type AllergenToFind,
+} from './allergens';
 
 const find = (key: AllergenKey, level: 'avoid' | 'check' = 'avoid', words: string[] = []) =>
   ({ label: ALLERGENS[key].label, level, key, words }) satisfies AllergenToFind;
@@ -28,6 +34,21 @@ describe('findAllergens (D66)', () => {
     ['2 tbsp corn-starch', 'corn'],
     ['1 tbsp cornstarch', 'corn'],
     ['1 cup masa harina', 'corn'],
+    ['2 tbsp tamari', 'wheat'],
+    ['1 cup shell-fish stock', 'shellfish'],
+    ['1/2 cup pea-nuts', 'peanut'],
+    ['1/2 cup chopped nuts', 'tree-nut'],
+    ['1 bag frozen seafood medley', 'shellfish'],
+    ['1 can sweetcorn', 'corn'],
+    ['2 tbsp HFCS', 'corn'],
+    ['1 cup glucose syrup', 'corn'],
+    ['1 cup powdered sugar', 'corn'],
+    ['1/2 cup lemon curd', 'milk'],
+    ['8 oz crabmeat', 'shellfish'],
+    ['2 swordfish steaks', 'fish'],
+    ['1 tbsp pea\u00adnut oil', 'peanut'],
+    ['2 cups \ufb02our', 'wheat'],
+    ['1 cup \uff2d\uff29\uff2c\uff2b', 'milk'],
   ])('finds %j as %s', (text, key) => {
     expect(hit(text, key)).toBe(true);
   });
@@ -44,7 +65,6 @@ describe('findAllergens (D66)', () => {
     ['1 can water chestnuts', 'tree-nut'],
     ['8 oz oyster mushrooms', 'shellfish'],
     ['1 tbsp buckwheat', 'wheat'],
-    ['2 tbsp tamari', 'wheat'],
   ])('does not find %j as %s', (text, key) => {
     expect(hit(text, key)).toBe(false);
   });
@@ -63,10 +83,26 @@ describe('findAllergens (D66)', () => {
     ]);
   });
 
-  it('throws for an allergen Hearth does not know, rather than finding nothing', () => {
-    expect(() =>
-      findAllergens('1 cup milk', [{ label: 'X', level: 'avoid', key: 'not-a-key', words: [] }]),
-    ).toThrow();
+  it('reports an allergen Hearth does not know as not checked, rather than finding nothing', () => {
+    expect(
+      findAllergens('1 cup rice', [{ label: 'X', level: 'avoid', key: 'not-a-key', words: [] }]),
+    ).toEqual([{ label: 'X', level: 'avoid', words: [], unchecked: true }]);
+  });
+
+  it('matches a household word given in the plural against the singular, and the reverse', () => {
+    expect(findAllergens('1 cashew', [find('corn', 'avoid', ['cashews'])])).toHaveLength(1);
+    expect(findAllergens('3 Tbsp dextroses', [find('corn', 'avoid', ['dextrose'])])).toHaveLength(
+      1,
+    );
+  });
+
+  it('says why a household word could never match', () => {
+    expect(allergenWordProblem('dextrose')).toBeNull();
+    expect(allergenWordProblem('crème fraîche')).toBeNull();
+    expect(allergenWordProblem('+++')).not.toBeNull();
+    expect(allergenWordProblem('a b c d e f g')).not.toBeNull();
+    expect(allergenWordProblem('落花生')).not.toBeNull();
+    expect(allergenWordProblem('œufs')).not.toBeNull();
   });
 
   it('stays fast on long hostile text', () => {

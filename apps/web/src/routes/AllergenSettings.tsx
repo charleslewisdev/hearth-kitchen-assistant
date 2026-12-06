@@ -1,5 +1,10 @@
 import { useState, type FormEvent } from 'react';
-import { ALLERGENS, type AllergenKey, type AllergenLevel } from '@hearth/shared';
+import {
+  ALLERGENS,
+  allergenWordProblem,
+  type AllergenKey,
+  type AllergenLevel,
+} from '@hearth/shared';
 import { trpc } from '../lib/trpc';
 import styles from './AllergenSettings.module.css';
 
@@ -29,11 +34,16 @@ export function AllergenSettings() {
   const [choice, setChoice] = useState('');
   const [own, setOwn] = useState('');
   const watched = allergens.data ?? [];
+  // Offered unless watched already, by Hearth's name or the household's own of the same name.
   const known = (Object.keys(ALLERGENS) as AllergenKey[]).filter(
-    (k) => !watched.some((w) => w.key === k),
+    (k) =>
+      !watched.some(
+        (w) => w.key === k || w.label.toLowerCase() === ALLERGENS[k].label.toLowerCase(),
+      ),
   );
-  const failed =
-    add.isError || setLevel.isError || remove.isError || addWord.isError || removeWord.isError;
+  // Removing an allergy stops every warning for it, so it asks first.
+  const [removing, setRemoving] = useState<string | null>(null);
+  const failed = add.isError || setLevel.isError || remove.isError || removeWord.isError;
 
   function addKnown(e: FormEvent) {
     e.preventDefault();
@@ -85,16 +95,42 @@ export function AllergenSettings() {
                 <button
                   type="button"
                   className={styles.textButton}
-                  onClick={() => remove.mutate({ id: a.id })}
+                  onClick={() => setRemoving(a.id)}
                   aria-label={`Stop watching for ${a.label}`}
                 >
                   Remove
                 </button>
               </div>
+              {removing === a.id && (
+                <div className={styles.confirm} role="group" aria-label={`Remove ${a.label}?`}>
+                  <span>Hearth will stop warning about {a.label.toLowerCase()} in every meal.</span>
+                  <button
+                    type="button"
+                    className={styles.button}
+                    onClick={() =>
+                      remove.mutate({ id: a.id }, { onSettled: () => setRemoving(null) })
+                    }
+                  >
+                    Stop warning
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.textButton}
+                    onClick={() => setRemoving(null)}
+                  >
+                    Keep it
+                  </button>
+                </div>
+              )}
               <AllergenWords
                 label={a.label}
-                known={a.key !== null}
+                known={a.key}
                 words={a.words}
+                error={
+                  addWord.isError && addWord.variables?.allergenId === a.id
+                    ? addWord.error.message
+                    : null
+                }
                 onAdd={(word) => addWord.mutate({ allergenId: a.id, word })}
                 onRemove={(id) => removeWord.mutate({ id })}
               />
@@ -115,7 +151,12 @@ export function AllergenSettings() {
             ))}
           </select>
         </label>
-        <button type="submit" className={styles.button} disabled={choice === '' || add.isPending}>
+        <button
+          type="submit"
+          className={styles.button}
+          disabled={choice === '' || add.isPending}
+          aria-label="Add allergy"
+        >
           Add
         </button>
       </form>
@@ -124,7 +165,12 @@ export function AllergenSettings() {
           Or one Hearth doesn’t list
           <input value={own} maxLength={40} onChange={(e) => setOwn(e.target.value)} />
         </label>
-        <button type="submit" className={styles.button} disabled={!own.trim() || add.isPending}>
+        <button
+          type="submit"
+          className={styles.button}
+          disabled={!own.trim() || add.isPending}
+          aria-label="Add your own allergy"
+        >
           Add
         </button>
       </form>
@@ -142,16 +188,22 @@ function AllergenWords({
   label,
   known,
   words,
+  error,
   onAdd,
   onRemove,
 }: {
   label: string;
-  known: boolean;
+  /** Hearth's key for it, or null for the household's own. */
+  known: string | null;
   words: Array<{ id: string; word: string }>;
+  error: string | null;
   onAdd: (word: string) => void;
   onRemove: (id: string) => void;
 }) {
   const [word, setWord] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const builtIn: readonly string[] =
+    known !== null && known in ALLERGENS ? ALLERGENS[known as AllergenKey].words : [];
   return (
     <div className={styles.words}>
       <p className={styles.hint}>
@@ -159,6 +211,12 @@ function AllergenWords({
           ? `Hearth knows the usual words for ${label}. Add any others you look for on labels.`
           : `Add the words that name ${label} in a recipe. Hearth can only find it by these.`}
       </p>
+      {builtIn.length > 0 && (
+        <details className={styles.hint}>
+          <summary>Words Hearth looks for</summary>
+          {builtIn.join(', ')}
+        </details>
+      )}
       {words.length > 0 && (
         <ul className={styles.wordList}>
           {words.map((w) => (
@@ -181,6 +239,9 @@ function AllergenWords({
         onSubmit={(e) => {
           e.preventDefault();
           if (!word.trim()) return;
+          const why = allergenWordProblem(word);
+          setProblem(why);
+          if (why !== null) return;
           onAdd(word.trim());
           setWord('');
         }}
@@ -193,6 +254,11 @@ function AllergenWords({
           Add word
         </button>
       </form>
+      {(problem ?? error) && (
+        <p className={styles.warning} role="alert">
+          {problem ?? error}
+        </p>
+      )}
     </div>
   );
 }

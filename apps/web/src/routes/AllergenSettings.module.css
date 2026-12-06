@@ -111,3 +111,16 @@
   color: var(--color-text-muted);
   cursor: pointer;
 }
+
+.confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.warning {
+  margin: 0;
+  font-weight: 700;
+  color: var(--color-flag-text);
+}

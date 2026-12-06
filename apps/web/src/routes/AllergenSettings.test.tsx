@@ -61,13 +61,25 @@ describe('AllergenSettings (D66)', () => {
     const select = screen.getByLabelText('Add an allergy');
     expect(within(select).queryByRole('option', { name: 'Shellfish' })).not.toBeInTheDocument();
     fireEvent.change(select, { target: { value: 'peanut' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add' })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Add allergy' }));
     expect(calls.add).toHaveBeenCalledWith({ key: 'peanut', level: 'avoid' }, expect.anything());
     fireEvent.change(screen.getByLabelText('Or one Hearth doesn’t list'), {
       target: { value: 'Mango' },
     });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Add' })[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Add your own allergy' }));
     expect(calls.add).toHaveBeenCalledWith({ label: 'Mango', level: 'avoid' }, expect.anything());
+  });
+
+  it('asks before it stops warning, and refuses a word that could never match', () => {
+    render(<AllergenSettings />);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop watching for Shellfish' }));
+    expect(calls.remove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop warning' }));
+    expect(calls.remove).toHaveBeenCalledWith({ id: 'a1' }, expect.anything());
+    fireEvent.change(screen.getByLabelText('A word for Shellfish'), { target: { value: '+++' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add word' })[0]!);
+    expect(calls.addWord).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Use letters or numbers.');
   });
 
   it('says meals are not being checked when the allergies cannot load', () => {
@@ -90,7 +102,7 @@ describe('AllergenBadges', () => {
         ]}
       />,
     );
-    expect(screen.getByText('Contains shellfish')).toBeInTheDocument();
-    expect(screen.getByText('Check corn')).toBeInTheDocument();
+    expect(screen.getByText('Contains shellfish (shrimp)')).toBeInTheDocument();
+    expect(screen.getByText('Check corn (cornstarch)')).toBeInTheDocument();
   });
 });

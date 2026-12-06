@@ -265,6 +265,14 @@
   outline-offset: 2px;
 }
 
+.entryAvoid {
+  border: 2px solid var(--color-danger-bg);
+}
+
+.entryAllergens {
+  display: flex;
+}
+
 .entryMain {
   display: flex;
   align-items: center;

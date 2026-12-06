@@ -87,6 +87,9 @@
   --color-tray-muted: #b3a999;
   --color-alarm-bg: #f0b429;
   --color-alarm-text: #2b1c00;
+  /* An allergen to avoid (D66): red, unlike the timer's amber, so it reads as danger. */
+  --color-danger-bg: #b42318;
+  --color-danger-text: #ffffff;
 
   --font-display: 'Fraunces', Georgia, serif;
   --font-body: 'Figtree', system-ui, sans-serif;
@@ -114,6 +117,8 @@
   --color-flag-bg: #3a2f1c;
   --color-flag-text: #f0c988;
   --color-flag-border: #6b552c;
+  --color-danger-bg: #ff8a80;
+  --color-danger-text: #2a0000;
 
   --dept-produce-bg: #1e2f22;
   --dept-produce-ink: #9ed3ac;

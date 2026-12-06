@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
 import { createHousehold, liftHouseholdCap } from '../../test/factories';
-import { householdAllergen, householdAllergenWord } from '../db/schema';
+import { householdAllergen, householdAllergenWord, recipeIngredient } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe } from './recipes';
 import {
@@ -31,7 +31,7 @@ describe('household allergens (D66)', () => {
       servings: 4,
       ingredientLines: ['1 lb shrimp, peeled', '2 tbsp cornstarch', '1 onion'],
     });
-    const lines = await recipeAllergens(a, id);
+    const lines = (await recipeAllergens(a, id)).lines;
     expect(lines.map((l) => l.hits.map((h) => [h.label, h.level]))).toEqual([
       [['Shellfish', 'avoid']],
       [['Corn', 'check']],
@@ -46,12 +46,14 @@ describe('household allergens (D66)', () => {
     const a = await createHousehold();
     await addAllergen(a, { key: 'corn', level: 'avoid' });
     await addAllergen(a, { key: 'egg', level: 'avoid' });
+    // Peanut butter is not butter: Milk must not fire on it.
+    await addAllergen(a, { key: 'milk', level: 'avoid' });
     const { id } = await createRecipe(a, {
       title: 'Roast',
       servings: 2,
-      ingredientLines: ['1 tsp black peppercorns', '1 eggplant'],
+      ingredientLines: ['1 tsp black peppercorns', '1 eggplant', '2 tbsp peanut butter'],
     });
-    expect(await recipeAllergens(a, id)).toEqual([]);
+    expect((await recipeAllergens(a, id)).lines).toEqual([]);
   });
 
   it('finds a word the household added, including in the note a brand moved to', async () => {
@@ -67,7 +69,10 @@ describe('household allergens (D66)', () => {
       servings: 1,
       ingredientLines: ['1 tsp dextrose', '1 ripe mango'],
     });
-    expect((await recipeAllergens(a, id)).map((l) => l.hits[0]!.label)).toEqual(['Corn', 'Mango']);
+    expect((await recipeAllergens(a, id)).lines.map((l) => l.hits[0]!.label)).toEqual([
+      'Corn',
+      'Mango',
+    ]);
   });
 
   it('follows a linked recipe and marks the line that links it', async () => {
@@ -83,7 +88,7 @@ describe('household allergens (D66)', () => {
       servings: 4,
       ingredientLines: ['1 cup rice', '4 cups [[Seafood Stock]]'],
     });
-    const lines = await recipeAllergens(a, id);
+    const lines = (await recipeAllergens(a, id)).lines;
     expect(lines).toHaveLength(1);
     expect(lines[0]!.hits[0]).toMatchObject({ label: 'Shellfish', words: ['shrimp'] });
   });
@@ -98,9 +103,82 @@ describe('household allergens (D66)', () => {
       servings: 2,
       ingredientLines: ['2 tbsp tahini'],
     });
-    expect((await recipeAllergens(a, id))[0]!.hits[0]!.level).toBe('check');
+    expect((await recipeAllergens(a, id)).lines[0]!.hits[0]!.level).toBe('check');
     await removeAllergen(a, sesame!.id);
-    expect(await recipeAllergens(a, id)).toEqual([]);
+    expect((await recipeAllergens(a, id)).lines).toEqual([]);
+  });
+
+  it('follows a loop of linked recipes without hanging, and still finds what is in it', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { key: 'sesame', level: 'avoid' });
+    const alpha = await createRecipe(a, {
+      title: 'Alpha',
+      servings: 1,
+      ingredientLines: ['1 tbsp tahini', '1 cup rice'],
+    });
+    const beta = await createRecipe(a, {
+      title: 'Beta',
+      servings: 1,
+      ingredientLines: ['1 [[Alpha]]'],
+    });
+    // Saving refuses a loop, so make one in the table, as old or imported data might hold.
+    await withHousehold(a, (tx) =>
+      tx
+        .update(recipeIngredient)
+        .set({ linkedRecipeId: beta.id })
+        .where(and(eq(recipeIngredient.recipeId, alpha.id), eq(recipeIngredient.position, 1))),
+    );
+    const lines = (await recipeAllergens(a, beta.id)).lines;
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.hits[0]).toMatchObject({ label: 'Sesame', words: ['tahini'] });
+  });
+
+  it('treats a typed name Hearth knows as Hearth’s allergen, and never weakens one on a re-add', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { label: 'corn', level: 'check' });
+    await addAllergen(a, { key: 'corn', level: 'avoid' });
+    const all = await listAllergens(a);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ key: 'corn', label: 'Corn', level: 'avoid' });
+    await addAllergen(a, { key: 'corn', level: 'check' });
+    expect((await listAllergens(a))[0]!.level).toBe('avoid');
+  });
+
+  it('finds a household’s own allergen by its name, and refuses a word that could never match', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { label: 'Mustard', level: 'avoid' });
+    const [mustard] = await listAllergens(a);
+    await expect(addAllergenWord(a, mustard!.id, 'a b c d e f g')).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    });
+    const { id } = await createRecipe(a, {
+      title: 'Dressing',
+      servings: 1,
+      ingredientLines: ['1 tsp Dijon mustard'],
+    });
+    expect((await recipeAllergens(a, id)).lines[0]!.hits[0]!.label).toBe('Mustard');
+  });
+
+  it('warns once that it could not check an allergen it no longer knows', async () => {
+    const a = await createHousehold();
+    await withHousehold(a, (tx) =>
+      tx.insert(householdAllergen).values({ householdId: a, label: 'Lupin', allergenKey: 'lupin' }),
+    );
+    const { id } = await createRecipe(a, {
+      title: 'Rice',
+      servings: 1,
+      ingredientLines: ['1 cup rice', '1 cup water'],
+    });
+    const result = await recipeAllergens(a, id);
+    expect(result.lines).toEqual([]);
+    expect(result.unchecked).toEqual([
+      { label: 'Lupin', level: 'avoid', words: [], unchecked: true },
+    ]);
+    await addEntry(a, { date: WED, meal: 'dinner', recipeId: id, servings: 1 });
+    const [entry] = (await getWeek(a, WED)).entries;
+    expect(entry!.allergens).toEqual([
+      { label: 'Lupin', level: 'avoid', words: [], unchecked: true },
+    ]);
   });
 
   it('refuses an allergen Hearth does not know', async () => {
@@ -123,7 +201,7 @@ describe('household allergens (D66)', () => {
       ingredientLines: ['1 cup peanuts'],
     });
     // A's allergens never warn on B's meals, and B cannot see or change them.
-    expect(await recipeAllergens(b, bRecipe.id)).toEqual([]);
+    expect((await recipeAllergens(b, bRecipe.id)).lines).toEqual([]);
     expect(await listAllergens(b)).toEqual([]);
     await expect(setAllergenLevel(b, peanut!.id, 'check')).rejects.toMatchObject({
       code: 'NOT_FOUND',

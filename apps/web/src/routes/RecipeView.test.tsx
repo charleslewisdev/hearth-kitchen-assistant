@@ -36,7 +36,11 @@ vi.mock('../lib/trpc', () => ({
       setRunningLow: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
     tag: { all: { useQuery: vi.fn(() => ({ data: [] })) } },
-    allergen: { forRecipe: { useQuery: vi.fn(() => ({ data: [] })) } },
+    allergen: {
+      forRecipe: {
+        useQuery: vi.fn(() => ({ data: { lines: [], unchecked: [] }, isPending: false })),
+      },
+    },
   },
 }));
 
@@ -118,13 +122,43 @@ function renderView() {
 }
 
 describe('RecipeView', () => {
+  it('says plainly when the allergy check failed or is still running, never showing none', () => {
+    (trpc.allergen.forRecipe.useQuery as unknown as Mock).mockReturnValue({
+      data: undefined,
+      isError: true,
+      isPending: false,
+    });
+    renderView();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Couldn’t check this recipe for your allergies',
+    );
+    cleanup();
+    (trpc.allergen.forRecipe.useQuery as unknown as Mock).mockReturnValue({
+      data: undefined,
+      isError: false,
+      isPending: true,
+    });
+    renderView();
+    expect(screen.getByText('Checking for your allergies…')).toBeInTheDocument();
+    (trpc.allergen.forRecipe.useQuery as unknown as Mock).mockReturnValue({
+      data: { lines: [], unchecked: [] },
+      isPending: false,
+    });
+  });
+
   it('marks a line that names a household allergen (D66)', () => {
     (trpc.allergen.forRecipe.useQuery as unknown as Mock).mockReturnValueOnce({
-      data: [{ ingredientId: 'i1', hits: [{ label: 'Wheat', level: 'avoid', words: ['flour'] }] }],
+      data: {
+        lines: [
+          { ingredientId: 'i1', hits: [{ label: 'Wheat', level: 'avoid', words: ['flour'] }] },
+        ],
+        unchecked: [],
+      },
+      isPending: false,
     });
     renderView();
     const flour = screen.getByText('flour').closest('li') as HTMLElement;
-    expect(within(flour).getByText('Contains wheat')).toBeInTheDocument();
+    expect(within(flour).getByText('Contains wheat (flour)')).toBeInTheDocument();
   });
 
   it('renders the numeric ingredient scaled at base and the "to taste" one with no number', () => {

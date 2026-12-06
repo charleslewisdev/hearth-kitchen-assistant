@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { trpc } from '../lib/trpc';
-import { AllergenBadges } from './AllergenBadges';
+import { AllergenBadges, AllergenSummary, mergeHits } from './AllergenBadges';
 import { departmentStyle } from '../lib/departments';
 import { amountText, hasSecondMeasure, useMeasureSystem } from '../lib/measure-system';
 import { sourceSite } from '../lib/source-url';
@@ -30,7 +30,7 @@ export function RecipeView() {
     { enabled: recipeQuery.data !== undefined },
   );
   const allergensByLine = new Map(
-    (allergenLines.data ?? []).map((l) => [l.ingredientId, l.hits] as const),
+    (allergenLines.data?.lines ?? []).map((l) => [l.ingredientId, l.hits] as const),
   );
   useDocumentTitle(recipeQuery.data?.title);
   const colorOf = useTagColors();
@@ -261,6 +261,14 @@ export function RecipeView() {
       )}
 
       {/* Segmented control: toggles which pane renders. */}
+      <AllergenSummary
+        hits={[
+          ...mergeHits((allergenLines.data?.lines ?? []).map((l) => l.hits)),
+          ...(allergenLines.data?.unchecked ?? []),
+        ]}
+        failed={allergenLines.isError}
+        pending={allergenLines.isPending}
+      />
       <div className={styles.segmented} role="tablist" aria-label="Recipe details">
         <button
           type="button"
