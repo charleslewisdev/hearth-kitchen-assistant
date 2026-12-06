@@ -39,6 +39,7 @@ export function PlanThisRecipe({ recipeId, servings }: { recipeId: string; servi
   const add = trpc.plan.add.useMutation({
     onSuccess: () => {
       void utils.plan.week.invalidate();
+      void utils.plan.toBuild.invalidate();
       setPlanned(`${dayLabel(date, today)} · ${MEAL_LABEL[meal]}`);
       setOpen(false);
     },

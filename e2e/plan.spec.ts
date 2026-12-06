@@ -43,7 +43,7 @@ test('plan a week and build the shopping list from it', async ({ page }) => {
   await planToday(page, 'Lunch', 'Plan Soup');
   await planToday(page, 'Dinner', 'Plan Pilaf');
 
-  const build = page.getByRole('button', { name: /Build shopping list \(2 new\)/ });
+  const build = page.getByRole('button', { name: /Build shopping list \(2 from today\)/ });
   await build.click();
   await expect(page.getByRole('status')).toContainText('Added 2 meals to your list.');
   await expect(page.getByRole('button', { name: /Build shopping list/ })).toBeDisabled();

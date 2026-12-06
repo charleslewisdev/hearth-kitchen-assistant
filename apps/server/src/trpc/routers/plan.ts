@@ -37,9 +37,13 @@ export const planRouter = router({
   syncListServings: protectedProcedure
     .input(z.object({ id: z.string().uuid(), choice: z.enum(['update', 'leave']) }))
     .mutation(({ ctx, input }) => plan.syncListServings(ctx.householdId, input.id, input.choice)),
+  // Build shopping list from the client's today on, across weeks (D76).
   buildList: protectedProcedure
-    .input(z.object({ start: isoDate }))
-    .mutation(({ ctx, input }) => plan.buildListForWeek(ctx.householdId, input.start)),
+    .input(z.object({ today: isoDate }))
+    .mutation(({ ctx, input }) => plan.buildListFromToday(ctx.householdId, input.today)),
+  toBuild: protectedProcedure
+    .input(z.object({ today: isoDate }))
+    .query(({ ctx, input }) => plan.toBuild(ctx.householdId, input.today)),
   weekStart: protectedProcedure.query(({ ctx }) => plan.getWeekStart(ctx.householdId)),
   setWeekStart: protectedProcedure
     .input(z.object({ weekStart: z.number().int().min(0).max(6) }))

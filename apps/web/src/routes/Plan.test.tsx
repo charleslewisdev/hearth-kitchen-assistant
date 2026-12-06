@@ -9,6 +9,7 @@ vi.mock('../lib/trpc', () => ({
     useUtils: vi.fn(),
     plan: {
       week: { useQuery: vi.fn() },
+      toBuild: { useQuery: vi.fn() },
       add: { useMutation: vi.fn() },
       update: { useMutation: vi.fn() },
       remove: { useMutation: vi.fn() },
@@ -30,6 +31,7 @@ vi.mock('../lib/trpc', () => ({
 }));
 
 const useWeek = trpc.plan.week.useQuery as unknown as Mock;
+const useToBuild = trpc.plan.toBuild.useQuery as unknown as Mock;
 const useAdd = trpc.plan.add.useMutation as unknown as Mock;
 const useUpdate = trpc.plan.update.useMutation as unknown as Mock;
 const useRemove = trpc.plan.remove.useMutation as unknown as Mock;
@@ -81,6 +83,7 @@ beforeEach(() => {
   useUpdate.mockReturnValue({ mutate: updateMutate, isPending: false });
   useRemove.mockReturnValue({ mutate: removeMutate, isPending: false });
   useBuild.mockReturnValue({ mutate: buildMutate, isPending: false });
+  useToBuild.mockReturnValue({ data: { toAdd: 1, skipped: 0 } });
   useList.mockReturnValue({ data: { runningLow: [] } });
   useStarter.mockReturnValue({ data: { offered: true, foods: [] }, isPending: false });
   useAnswer.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false });
@@ -89,7 +92,7 @@ beforeEach(() => {
     isLoading: false,
   });
   useUtils.mockReturnValue({
-    plan: { week: { invalidate: vi.fn() } },
+    plan: { week: { invalidate: vi.fn() }, toBuild: { invalidate: vi.fn() } },
     shoppingList: { get: { invalidate: vi.fn() } },
   });
 });
@@ -175,20 +178,32 @@ describe('Plan', () => {
     });
   });
 
-  it('builds the list for the week and counts only meals not on it yet', () => {
+  it('builds from today, counting unlisted meals in any week (D76)', () => {
     mockWeek([entry(), entry({ id: 'e2', onList: true })]);
+    useToBuild.mockReturnValue({ data: { toAdd: 3, skipped: 0 } });
     renderPlan();
-    const build = screen.getByRole('button', { name: /Build shopping list \(1 new\)/ });
+    expect(useToBuild).toHaveBeenCalledWith({ today: localToday() });
+    const build = screen.getByRole('button', { name: /Build shopping list \(3 from today\)/ });
     fireEvent.click(build);
-    expect(buildMutate).toHaveBeenCalledWith({ start: START });
+    expect(buildMutate).toHaveBeenCalledWith({ today: localToday() });
+  });
+
+  it('says how many earlier meals a build left off', () => {
+    expect(builtMessage({ added: 2, runningLow: 0, skipped: 1 })).toBe(
+      'Added 2 meals to your list. Left off 1 earlier meal from the past week.',
+    );
+    expect(builtMessage({ added: 0, runningLow: 1, skipped: 3 })).toBe(
+      'Added 1 thing you were low on to your list. Left off 3 earlier meals from the past week.',
+    );
   });
 
   it('builds with no new meals when something is running low (D65)', () => {
     mockWeek([entry({ onList: true })]);
     useList.mockReturnValue({ data: { runningLow: [{ foodId: 'f1', name: 'salt' }] } });
+    useToBuild.mockReturnValue({ data: { toAdd: 0, skipped: 0 } });
     renderPlan();
     fireEvent.click(screen.getByRole('button', { name: /Build shopping list/ }));
-    expect(buildMutate).toHaveBeenCalledWith({ start: START });
+    expect(buildMutate).toHaveBeenCalledWith({ today: localToday() });
   });
 
   it('offers the starter staples once, before the first build, and builds after the answer', () => {
@@ -253,12 +268,13 @@ describe('Plan', () => {
       'Added 3 things you were low on to your list.',
     );
     expect(builtMessage({ added: 0, runningLow: 0 })).toBe(
-      'Everything this week is already on your list.',
+      'Everything from today on is already on your list.',
     );
   });
 
   it('disables build when everything is on the list', () => {
     mockWeek([entry({ onList: true })]);
+    useToBuild.mockReturnValue({ data: { toAdd: 0, skipped: 0 } });
     renderPlan();
     expect(screen.getByRole('button', { name: /Build shopping list/ })).toBeDisabled();
     expect(screen.getByText('On list')).toBeInTheDocument();
@@ -289,7 +305,10 @@ describe('Plan', () => {
         data = typeof next === 'function' ? (next as (old: unknown) => unknown)(data) : next;
       }),
     };
-    useUtils.mockReturnValue({ plan: { week }, shoppingList: { get: { invalidate: vi.fn() } } });
+    useUtils.mockReturnValue({
+      plan: { week, toBuild: { invalidate: vi.fn() } },
+      shoppingList: { get: { invalidate: vi.fn() } },
+    });
     mockWeek([entry()]);
     renderPlan();
     const options = useUpdate.mock.lastCall![0];
@@ -328,7 +347,7 @@ describe('logging a planned meal as cooked', () => {
       isPending: false,
     });
     useUtils.mockReturnValue({
-      plan: { week: { invalidate: vi.fn() } },
+      plan: { week: { invalidate: vi.fn() }, toBuild: { invalidate: vi.fn() } },
       shoppingList: { get: { invalidate: vi.fn() } },
       cookLog: { list: { invalidate: vi.fn() } },
       recipe: { list: { invalidate: vi.fn() }, get: { invalidate: vi.fn() } },

@@ -39,6 +39,7 @@ export function RecipeView() {
     onSuccess: () => {
       void utils.recipe.list.invalidate();
       void utils.plan.week.invalidate();
+      void utils.plan.toBuild.invalidate();
       navigate('/recipes');
     },
   });

@@ -102,7 +102,7 @@ beforeEach(() => {
   useDeleteMutation.mockReturnValue({ mutate: deleteMutate, isPending: false, isError: false });
   (trpc.useUtils as unknown as Mock).mockReturnValue({
     recipe: { list: { invalidate: vi.fn() } },
-    plan: { week: { invalidate: vi.fn() } },
+    plan: { week: { invalidate: vi.fn() }, toBuild: { invalidate: vi.fn() } },
   });
 });
 
