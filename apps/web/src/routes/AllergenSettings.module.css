@@ -124,3 +124,8 @@
   font-weight: 700;
   color: var(--color-flag-text);
 }
+
+.wordLevel {
+  font-size: 13px;
+  margin-left: 4px;
+}

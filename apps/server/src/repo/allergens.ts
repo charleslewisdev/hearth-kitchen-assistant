@@ -8,6 +8,7 @@ import {
   isAllergenKey,
   type AllergenHit,
   type AllergenLevel,
+  type AllergenWordLevel,
   type AllergenToFind,
 } from '@hearth/shared';
 import {
@@ -25,7 +26,8 @@ export interface HouseholdAllergen {
   key: string | null;
   label: string;
   level: AllergenLevel;
-  words: Array<{ id: string; word: string }>;
+  /** The household's words; `level` null means the allergen's own. */
+  words: Array<{ id: string; word: string; level: AllergenWordLevel | null }>;
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────
@@ -50,7 +52,9 @@ async function allergensTx(tx: Tx, householdId: string): Promise<HouseholdAllerg
     key: r.allergenKey,
     label: r.label,
     level: r.level,
-    words: words.filter((w) => w.allergenId === r.id).map((w) => ({ id: w.id, word: w.word })),
+    words: words
+      .filter((w) => w.allergenId === r.id)
+      .map((w) => ({ id: w.id, word: w.word, level: w.level })),
   }));
 }
 
@@ -133,6 +137,7 @@ export async function addAllergenWord(
   householdId: string,
   allergenId: string,
   word: string,
+  level: AllergenWordLevel | null = null,
 ): Promise<void> {
   // A word that could never match is refused with the reason, never kept to look watched.
   const problem = allergenWordProblem(word);
@@ -146,8 +151,31 @@ export async function addAllergenWord(
     await ownAllergen(tx, householdId, allergenId);
     await tx
       .insert(householdAllergenWord)
-      .values({ householdId, allergenId, word: clean })
-      .onConflictDoNothing();
+      .values({ householdId, allergenId, word: clean, level })
+      // Added again: a new level replaces the old, but adding it with no level keeps the one it
+      // has, so a word set to avoid is never lowered by an add that didn't mean to.
+      .onConflictDoUpdate({
+        target: [householdAllergenWord.allergenId, householdAllergenWord.word],
+        set: { level: sql`coalesce(excluded.level, ${householdAllergenWord.level})` },
+      });
+  });
+}
+
+// A word's own level, or null for the allergen's.
+export async function setAllergenWordLevel(
+  householdId: string,
+  id: string,
+  level: AllergenWordLevel | null,
+): Promise<boolean> {
+  return withHousehold(householdId, async (tx) => {
+    const updated = await tx
+      .update(householdAllergenWord)
+      .set({ level })
+      .where(
+        and(eq(householdAllergenWord.householdId, householdId), eq(householdAllergenWord.id, id)),
+      )
+      .returning({ id: householdAllergenWord.id });
+    return updated.length > 0;
   });
 }
 
@@ -173,9 +201,12 @@ export async function householdAllergensTx(tx: Tx, householdId: string): Promise
     key: a.key,
     // The household's own allergen is found by its name too, so "Mustard" matches "mustard".
     words: [
-      ...a.words.map((w) => w.word),
+      ...a.words.filter((w) => w.level === null).map((w) => w.word),
       ...(a.key === null && allergenWordProblem(a.label) === null ? [a.label] : []),
     ],
+    wordLevels: Object.fromEntries(
+      a.words.filter((w) => w.level !== null).map((w) => [w.word, w.level!]),
+    ),
   }));
 }
 
@@ -185,15 +216,20 @@ export interface LineAllergens {
   hits: AllergenHit[];
 }
 
-// Hits from several places, one per allergen and level, their words gathered.
+// Hits from several places, one per allergen, at the strictest level found, words gathered. An
+// allergen Hearth could not check stays its own entry.
 function mergeHits(lists: ReadonlyArray<readonly AllergenHit[]>): AllergenHit[] {
   const merged = new Map<string, AllergenHit>();
   for (const hits of lists) {
     for (const hit of hits) {
-      const key = `${hit.label}|${hit.level}|${hit.unchecked ? 'u' : ''}`;
+      const key = `${hit.label}|${hit.unchecked ? 'u' : ''}`;
       const seen = merged.get(key);
-      if (!seen) merged.set(key, { ...hit, words: [...hit.words] });
-      else for (const w of hit.words) if (!seen.words.includes(w)) seen.words.push(w);
+      if (!seen) {
+        merged.set(key, { ...hit, words: [...hit.words] });
+        continue;
+      }
+      if (hit.level === 'avoid') seen.level = 'avoid';
+      for (const w of hit.words) if (!seen.words.includes(w)) seen.words.push(w);
     }
   }
   return [...merged.values()];

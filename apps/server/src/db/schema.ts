@@ -270,6 +270,8 @@ export const shoppingListItem = pgTable(
 
 // How a household reacts to an allergen (D66): `avoid` any amount, or `check` larger amounts.
 export const allergenLevel = pgEnum('allergen_level', ['avoid', 'check']);
+// A word's own level, outranking its allergen's: `ignore` for a trace the household doesn't mind.
+export const allergenWordLevel = pgEnum('allergen_word_level', ['avoid', 'check', 'ignore']);
 
 // An allergen the household watches for in every meal (D66). `allergen_key` names one Hearth
 // knows (`ALLERGENS` in packages/shared); null for one the household defines by its own words.
@@ -297,6 +299,8 @@ export const householdAllergenWord = pgTable(
       .notNull()
       .references(() => householdAllergen.id, { onDelete: 'cascade' }),
     word: text('word').notNull(),
+    // Null: the allergen's own level.
+    level: allergenWordLevel('level'),
   },
   (t) => ({
     oneEach: uniqueIndex('household_allergen_word_idx').on(t.allergenId, t.word),

@@ -73,15 +73,20 @@ export function AllergenSummary({
   );
 }
 
-/** Merge each line's hits into one per allergen, words gathered. */
-export function mergeHits(lines: ReadonlyArray<readonly AllergenHit[]>): AllergenHit[] {
+/** Merge each line's hits into one per allergen, words gathered, at the strictest level. */
+export function mergeHits(lists: ReadonlyArray<readonly AllergenHit[]>): AllergenHit[] {
   const merged = new Map<string, AllergenHit>();
-  for (const hits of lines) {
+  for (const hits of lists) {
     for (const hit of hits) {
-      const key = `${hit.label}|${hit.level}`;
+      const key = `${hit.label}|${hit.unchecked ? 'u' : ''}`;
       const seen = merged.get(key);
-      if (!seen) merged.set(key, { ...hit, words: [...hit.words] });
-      else for (const w of hit.words) if (!seen.words.includes(w)) seen.words.push(w);
+      if (!seen) {
+        merged.set(key, { ...hit, words: [...hit.words] });
+        continue;
+      }
+      // One badge per allergen, at the strictest level any line gave it.
+      if (hit.level === 'avoid') seen.level = 'avoid';
+      for (const w of hit.words) if (!seen.words.includes(w)) seen.words.push(w);
     }
   }
   return [...merged.values()];

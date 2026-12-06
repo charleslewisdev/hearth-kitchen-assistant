@@ -17,13 +17,21 @@ vi.mock('../lib/trpc', () => ({
       remove: { useMutation: vi.fn() },
       addWord: { useMutation: vi.fn() },
       removeWord: { useMutation: vi.fn() },
+      setWordLevel: { useMutation: vi.fn() },
     },
   },
 }));
 
 const calls: Record<string, Mock> = {};
 beforeEach(() => {
-  for (const name of ['add', 'setLevel', 'remove', 'addWord', 'removeWord'] as const) {
+  for (const name of [
+    'add',
+    'setLevel',
+    'remove',
+    'addWord',
+    'removeWord',
+    'setWordLevel',
+  ] as const) {
     calls[name] = vi.fn();
     (trpc.allergen[name].useMutation as unknown as Mock).mockReturnValue({
       mutate: calls[name],
@@ -39,7 +47,7 @@ beforeEach(() => {
         key: 'corn',
         label: 'Corn',
         level: 'check',
-        words: [{ id: 'w1', word: 'dextrose' }],
+        words: [{ id: 'w1', word: 'dextrose', level: null }],
       },
     ],
     isError: false,
@@ -80,6 +88,27 @@ describe('AllergenSettings (D66)', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Add word' })[0]!);
     expect(calls.addWord).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('Use letters or numbers.');
+  });
+
+  it('sets a word’s own level, and adds one of Hearth’s words with a level', () => {
+    render(<AllergenSettings />);
+    fireEvent.change(screen.getByLabelText('How much dextrose matters'), {
+      target: { value: 'check' },
+    });
+    expect(calls.setWordLevel).toHaveBeenCalledWith({ id: 'w1', level: 'check' });
+    const cornWords = screen.getByLabelText('A word for Corn').closest('form')!;
+    fireEvent.change(within(cornWords).getByLabelText('A word for Corn'), {
+      target: { value: 'baking powder' },
+    });
+    fireEvent.change(within(cornWords).getByLabelText('How much it matters'), {
+      target: { value: 'ignore' },
+    });
+    fireEvent.click(within(cornWords).getByRole('button', { name: 'Add word' }));
+    expect(calls.addWord).toHaveBeenCalledWith({
+      allergenId: 'a2',
+      word: 'baking powder',
+      level: 'ignore',
+    });
   });
 
   it('says meals are not being checked when the allergies cannot load', () => {
