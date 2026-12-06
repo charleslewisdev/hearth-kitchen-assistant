@@ -233,6 +233,11 @@ describe('household allergens (D66)', () => {
     expect(lines.map((l) => l.hits.map((h) => [h.level, h.words]))).toEqual([
       [['check', ['cornstarch']]],
     ]);
+    // Added again with no level: keeps the level it has.
+    await addAllergenWord(a, corn!.id, 'cornstarch');
+    expect((await listAllergens(a))[0]!.words.find((w) => w.word === 'cornstarch')?.level).toBe(
+      'check',
+    );
     // The same word added again takes the new level.
     await addAllergenWord(a, corn!.id, 'Baking Powder', 'avoid');
     const words = (await listAllergens(a))[0]!.words;

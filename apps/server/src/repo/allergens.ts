@@ -152,10 +152,11 @@ export async function addAllergenWord(
     await tx
       .insert(householdAllergenWord)
       .values({ householdId, allergenId, word: clean, level })
-      // Added again with a level: the word keeps one row and takes the level.
+      // Added again: a new level replaces the old, but adding it with no level keeps the one it
+      // has, so a word set to avoid is never lowered by an add that didn't mean to.
       .onConflictDoUpdate({
         target: [householdAllergenWord.allergenId, householdAllergenWord.word],
-        set: { level },
+        set: { level: sql`coalesce(excluded.level, ${householdAllergenWord.level})` },
       });
   });
 }
@@ -215,15 +216,20 @@ export interface LineAllergens {
   hits: AllergenHit[];
 }
 
-// Hits from several places, one per allergen and level, their words gathered.
+// Hits from several places, one per allergen, at the strictest level found, words gathered. An
+// allergen Hearth could not check stays its own entry.
 function mergeHits(lists: ReadonlyArray<readonly AllergenHit[]>): AllergenHit[] {
   const merged = new Map<string, AllergenHit>();
   for (const hits of lists) {
     for (const hit of hits) {
-      const key = `${hit.label}|${hit.level}|${hit.unchecked ? 'u' : ''}`;
+      const key = `${hit.label}|${hit.unchecked ? 'u' : ''}`;
       const seen = merged.get(key);
-      if (!seen) merged.set(key, { ...hit, words: [...hit.words] });
-      else for (const w of hit.words) if (!seen.words.includes(w)) seen.words.push(w);
+      if (!seen) {
+        merged.set(key, { ...hit, words: [...hit.words] });
+        continue;
+      }
+      if (hit.level === 'avoid') seen.level = 'avoid';
+      for (const w of hit.words) if (!seen.words.includes(w)) seen.words.push(w);
     }
   }
   return [...merged.values()];

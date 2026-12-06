@@ -651,20 +651,58 @@ interface Compiled {
 const COMPILED = new Map<string, Compiled>();
 const COMPILED_LIMIT = 500;
 
+/**
+ * Spellings Hearth knows of one ingredient, so a level a household sets on one of them covers
+ * them all: "corn syrup" at avoid also means "cornsyrup", "HFCS" and "Karo".
+ */
+export const SAME_INGREDIENT: readonly (readonly string[])[] = [
+  [
+    'corn syrup',
+    'cornsyrup',
+    'high fructose corn syrup',
+    'hfcs',
+    'karo',
+    'karo syrup',
+    'glucose syrup',
+  ],
+  ['cornstarch', 'corn starch', 'cornflour', 'corn flour'],
+  ['powdered sugar', 'confectioners sugar', "confectioner's sugar", 'icing sugar'],
+  ['cornmeal', 'corn meal'],
+  ['cornbread', 'corn bread'],
+  ['half and half', 'half n half'],
+  ['shellfish', 'shell fish'],
+];
+
+const RANK: Record<AllergenWordLevel, number> = { ignore: 1, check: 2, avoid: 3 };
+
 function compiled(allergen: AllergenToFind, entry: AllergenEntry | null): Compiled {
-  const levels = Object.entries(allergen.wordLevels ?? {});
-  const cacheKey = `${allergen.key ?? ''}\u0001${allergen.words.join('\u0001')}\u0002${levels
-    .map(([w, l]) => `${w}=${l}`)
-    .join('\u0001')}`;
+  const levels = Object.entries(allergen.wordLevels ?? {}).sort(([x], [y]) => (x < y ? -1 : 1));
+  // JSON, so no word a household types can make two different setups share a cache entry.
+  const cacheKey = JSON.stringify([allergen.key, allergen.words, levels]);
   const seen = COMPILED.get(cacheKey);
   if (seen) return seen;
   const want = new Set(
     [...(entry?.words ?? []), ...allergen.words, ...levels.map(([w]) => w)].flatMap(phraseKeys),
   );
-  const wordLevel = new Map<string, AllergenWordLevel>();
-  for (const [w, l] of levels) for (const k of phraseKeys(w)) wordLevel.set(k, l);
   want.delete('');
-  const notWanted = new Set((entry?.not ?? []).map(phraseKey));
+
+  // A word's level covers its other spellings; where two settings meet on one spelling, the
+  // stricter wins, so a duplicate can never quietly lower a warning.
+  const wordLevel = new Map<string, AllergenWordLevel>();
+  const setLevel = (k: string, l: AllergenWordLevel) => {
+    const had = wordLevel.get(k);
+    if (had === undefined || RANK[l] > RANK[had]) wordLevel.set(k, l);
+  };
+  for (const [w, l] of levels) {
+    const keys = phraseKeys(w);
+    const group = SAME_INGREDIENT.find((g) => g.some((name) => keys.includes(phraseKey(name))));
+    for (const k of [...keys, ...(group ?? []).flatMap(phraseKeys)]) setLevel(k, l);
+  }
+
+  // A name the household asked for by itself is never excluded as "something else": a
+  // household that adds "corned beef" means corned beef.
+  const asked = new Set([...allergen.words, ...levels.map(([w]) => w)].flatMap(phraseKeys));
+  const notWanted = new Set((entry?.not ?? []).map(phraseKey).filter((k) => !asked.has(k)));
   notWanted.delete('');
   const longest = (set: ReadonlySet<string>) =>
     Math.min(MAX_PHRASE_WORDS, Math.max(0, ...[...set].map((p) => p.split(' ').length)));

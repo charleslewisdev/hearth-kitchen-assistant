@@ -226,7 +226,7 @@ function AllergenWords({
     <div className={styles.words}>
       <p className={styles.hint}>
         {known
-          ? `Hearth knows the usual words for ${label}. Add any others you look for on labels, or add one of Hearth's with its own level: a trace you don't mind can be ignored.`
+          ? `Hearth knows the usual words for ${label}. Add any others you look for on labels, or add one of Hearth's with its own level: a trace you don't mind can be ignored. A level covers the other spellings Hearth knows, so corn syrup includes HFCS.`
           : `Add the words that name ${label} in a recipe. Hearth can only find it by these.`}
       </p>
       {builtIn.length > 0 && (

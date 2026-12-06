@@ -176,3 +176,38 @@ describe('levels for single words', () => {
     expect(findAllergens('2 tsp baking powders', [corn(levels)])).toEqual([]);
   });
 });
+
+describe('word levels: spellings, duplicates and exclusions', () => {
+  const corn = (
+    wordLevels: Record<string, 'avoid' | 'check' | 'ignore'>,
+    level: 'avoid' | 'check' = 'avoid',
+    words: string[] = [],
+  ): AllergenToFind => ({ label: 'Corn', level, key: 'corn', words, wordLevels });
+
+  it('carries a level to the other spellings of the same ingredient', () => {
+    const c = corn({ 'corn syrup': 'avoid' }, 'check');
+    for (const text of ['1 cup cornsyrup', '2 tbsp HFCS', '1/2 cup Karo syrup', 'glucose syrup']) {
+      expect(findAllergens(text, [c])[0]?.level).toBe('avoid');
+    }
+  });
+
+  it('lets the stricter level win where two words meet on one spelling', () => {
+    expect(
+      findAllergens('1 cup corn syrup', [corn({ 'corn syrup': 'avoid', 'corn-syrup': 'ignore' })]),
+    ).toEqual([{ label: 'Corn', level: 'avoid', words: ['corn syrup'] }]);
+    expect(
+      findAllergens('1 cup corn syrup', [corn({ 'corn syrup': 'avoid', 'corn syrups': 'ignore' })]),
+    ).toHaveLength(1);
+  });
+
+  it('finds a word the household asked for even when Hearth excludes it', () => {
+    expect(findAllergens('1 lb corned beef', [corn({}, 'avoid', ['corned beef'])])).toHaveLength(1);
+  });
+
+  it('keeps two households with look-alike words apart in its cache', () => {
+    const a = corn({ karo: 'avoid', b: 'check' }, 'avoid', ['a']);
+    const b = corn({ 'karo=avoid\u0001b': 'check' }, 'avoid', ['a']);
+    findAllergens('x', [b]);
+    expect(findAllergens('1 cup karo', [a])[0]?.level).toBe('avoid');
+  });
+});
