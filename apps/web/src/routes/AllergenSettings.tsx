@@ -5,6 +5,7 @@ import {
   allergenWordProblem,
   type AllergenKey,
   type AllergenLevel,
+  type AllergenWordLevel,
 } from '@hearth/shared';
 import { trpc } from '../lib/trpc';
 import styles from './AllergenSettings.module.css';
@@ -31,6 +32,7 @@ export function AllergenSettings() {
   const remove = trpc.allergen.remove.useMutation({ onSuccess: refresh });
   const addWord = trpc.allergen.addWord.useMutation({ onSuccess: refresh });
   const removeWord = trpc.allergen.removeWord.useMutation({ onSuccess: refresh });
+  const setWordLevel = trpc.allergen.setWordLevel.useMutation({ onSuccess: refresh });
 
   const [choice, setChoice] = useState('');
   const [own, setOwn] = useState('');
@@ -129,8 +131,9 @@ export function AllergenSettings() {
                     ? addWord.error.message
                     : null
                 }
-                onAdd={(word) => addWord.mutate({ allergenId: a.id, word })}
+                onAdd={(word, level) => addWord.mutate({ allergenId: a.id, word, level })}
                 onRemove={(id) => removeWord.mutate({ id })}
+                onLevel={(id, level) => setWordLevel.mutate({ id, level })}
               />
             </li>
           ))}
@@ -181,6 +184,20 @@ export function AllergenSettings() {
   );
 }
 
+/** The select's value for a word that follows its allergen's level. */
+const SAME = 'same';
+
+const WORD_LEVELS: Array<{ value: string; label: string }> = [
+  { value: SAME, label: 'Same as the allergy' },
+  { value: 'avoid', label: 'Avoid: any amount' },
+  { value: 'check', label: 'Check: larger amounts' },
+  { value: 'ignore', label: 'Ignore: a trace is fine' },
+];
+
+function levelOf(value: string): AllergenWordLevel | null {
+  return value === 'avoid' || value === 'check' || value === 'ignore' ? value : null;
+}
+
 /** The household's own words for one allergen, such as a label ingredient Hearth doesn't know. */
 function AllergenWords({
   label,
@@ -189,16 +206,19 @@ function AllergenWords({
   error,
   onAdd,
   onRemove,
+  onLevel,
 }: {
   label: string;
   /** Hearth's key for it, or null for the household's own. */
   known: string | null;
-  words: Array<{ id: string; word: string }>;
+  words: Array<{ id: string; word: string; level: AllergenWordLevel | null }>;
   error: string | null;
-  onAdd: (word: string) => void;
+  onAdd: (word: string, level: AllergenWordLevel | null) => void;
   onRemove: (id: string) => void;
+  onLevel: (id: string, level: AllergenWordLevel | null) => void;
 }) {
   const [word, setWord] = useState('');
+  const [newLevel, setNewLevel] = useState<string>(SAME);
   const [problem, setProblem] = useState<string | null>(null);
   const builtIn: readonly string[] =
     known !== null && known in ALLERGENS ? ALLERGENS[known as AllergenKey].words : [];
@@ -206,7 +226,7 @@ function AllergenWords({
     <div className={styles.words}>
       <p className={styles.hint}>
         {known
-          ? `Hearth knows the usual words for ${label}. Add any others you look for on labels.`
+          ? `Hearth knows the usual words for ${label}. Add any others you look for on labels, or add one of Hearth's with its own level: a trace you don't mind can be ignored.`
           : `Add the words that name ${label} in a recipe. Hearth can only find it by these.`}
       </p>
       {builtIn.length > 0 && (
@@ -220,6 +240,18 @@ function AllergenWords({
           {words.map((w) => (
             <li key={w.id}>
               {w.word}
+              <select
+                className={styles.wordLevel}
+                aria-label={`How much ${w.word} matters`}
+                value={w.level ?? SAME}
+                onChange={(e) => onLevel(w.id, levelOf(e.target.value))}
+              >
+                {WORD_LEVELS.map((l) => (
+                  <option key={l.value} value={l.value}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 className={styles.textButton}
@@ -240,13 +272,24 @@ function AllergenWords({
           const why = allergenWordProblem(word);
           setProblem(why);
           if (why !== null) return;
-          onAdd(word.trim());
+          onAdd(word.trim(), levelOf(newLevel));
           setWord('');
+          setNewLevel(SAME);
         }}
       >
         <label className={styles.field}>
           A word for {label}
           <input value={word} maxLength={60} onChange={(e) => setWord(e.target.value)} />
+        </label>
+        <label className={styles.field}>
+          How much it matters
+          <select value={newLevel} onChange={(e) => setNewLevel(e.target.value)}>
+            {WORD_LEVELS.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
         </label>
         <button type="submit" className={styles.button} disabled={!word.trim()}>
           Add word

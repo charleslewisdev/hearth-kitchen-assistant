@@ -3,6 +3,7 @@ import { router, protectedProcedure } from '../trpc';
 import * as allergens from '../../repo/allergens';
 
 const level = z.enum(['avoid', 'check']);
+const wordLevel = z.enum(['avoid', 'check', 'ignore']);
 
 // Allergens the household watches for in every meal (D66), and where a recipe has them.
 export const allergenRouter = router({
@@ -24,9 +25,21 @@ export const allergenRouter = router({
     .input(z.object({ id: z.string().uuid() }))
     .mutation(({ ctx, input }) => allergens.removeAllergen(ctx.householdId, input.id)),
   addWord: protectedProcedure
-    .input(z.object({ allergenId: z.string().uuid(), word: z.string().trim().min(1).max(60) }))
+    .input(
+      z.object({
+        allergenId: z.string().uuid(),
+        word: z.string().trim().min(1).max(60),
+        level: wordLevel.nullable().default(null),
+      }),
+    )
     .mutation(({ ctx, input }) =>
-      allergens.addAllergenWord(ctx.householdId, input.allergenId, input.word),
+      allergens.addAllergenWord(ctx.householdId, input.allergenId, input.word, input.level),
+    ),
+  // One word's own level (corn syrup avoid, baking powder ignore), or null for the allergen's.
+  setWordLevel: protectedProcedure
+    .input(z.object({ id: z.string().uuid(), level: wordLevel.nullable() }))
+    .mutation(({ ctx, input }) =>
+      allergens.setAllergenWordLevel(ctx.householdId, input.id, input.level),
     ),
   removeWord: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))

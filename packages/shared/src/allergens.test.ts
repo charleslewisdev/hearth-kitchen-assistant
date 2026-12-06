@@ -140,3 +140,39 @@ describe('findAllergens (D66)', () => {
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 });
+
+describe('levels for single words', () => {
+  const corn = (wordLevels: Record<string, 'avoid' | 'check' | 'ignore'>): AllergenToFind => ({
+    label: 'Corn',
+    level: 'avoid',
+    key: 'corn',
+    words: [],
+    wordLevels,
+  });
+  const levels = {
+    cornstarch: 'check',
+    'baking powder': 'ignore',
+    'powdered sugar': 'check',
+  } as const;
+
+  it('ignores a trace word, and warns at check for a word set to check', () => {
+    expect(findAllergens('2 tsp baking powder', [corn(levels)])).toEqual([]);
+    expect(findAllergens('1 tbsp cornstarch', [corn(levels)])).toEqual([
+      { label: 'Corn', level: 'check', words: ['cornstarch'] },
+    ]);
+  });
+
+  it('warns at the strictest level among the words that matched', () => {
+    expect(findAllergens('1 tbsp cornstarch and 1 cup light corn syrup', [corn(levels)])).toEqual([
+      { label: 'Corn', level: 'avoid', words: ['cornstarch', 'corn syrup'] },
+    ]);
+  });
+
+  it('does not let an ignored phrase uncover a shorter word inside it', () => {
+    expect(findAllergens('1 cup corn syrup', [corn({ 'corn syrup': 'ignore' })])).toEqual([]);
+  });
+
+  it('matches a word given a level in any plural form', () => {
+    expect(findAllergens('2 tsp baking powders', [corn(levels)])).toEqual([]);
+  });
+});

@@ -12,6 +12,7 @@ import {
   recipeAllergens,
   removeAllergen,
   setAllergenLevel,
+  setAllergenWordLevel,
 } from './allergens';
 import { addEntry, getWeek } from './plan';
 
@@ -214,6 +215,32 @@ describe('household allergens (D66)', () => {
     const [entry] = (await getWeek(a, WED)).entries;
     expect(entry!.allergens).toEqual([
       { label: 'Lupin', level: 'avoid', words: [], unchecked: true },
+    ]);
+  });
+
+  it('warns at each word’s own level, and not at all for an ignored trace', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { key: 'corn', level: 'avoid' });
+    const [corn] = await listAllergens(a);
+    await addAllergenWord(a, corn!.id, 'baking powder', 'ignore');
+    await addAllergenWord(a, corn!.id, 'cornstarch', 'check');
+    const pancakes = await createRecipe(a, {
+      title: 'Pancakes',
+      servings: 2,
+      ingredientLines: ['2 tsp baking powder', '1 tbsp cornstarch'],
+    });
+    const lines = (await recipeAllergens(a, pancakes.id)).lines;
+    expect(lines.map((l) => l.hits.map((h) => [h.level, h.words]))).toEqual([
+      [['check', ['cornstarch']]],
+    ]);
+    // The same word added again takes the new level.
+    await addAllergenWord(a, corn!.id, 'Baking Powder', 'avoid');
+    const words = (await listAllergens(a))[0]!.words;
+    expect(words.filter((w) => w.word === 'baking powder').map((w) => w.level)).toEqual(['avoid']);
+    const ignored = words.find((w) => w.word === 'cornstarch')!;
+    await setAllergenWordLevel(a, ignored.id, 'ignore');
+    expect((await recipeAllergens(a, pancakes.id)).lines.map((l) => l.hits[0]!.words)).toEqual([
+      ['baking powder'],
     ]);
   });
 

@@ -430,7 +430,16 @@ export interface AllergenToFind {
   key: string | null;
   /** The household's own words for it. */
   words: readonly string[];
+  /**
+   * A level for some words, which outranks the allergen's own: corn syrup to avoid, cornstarch
+   * to check, baking powder (a trace) to ignore. Keys are words as the household wrote them, its
+   * own or Hearth's.
+   */
+  wordLevels?: Readonly<Record<string, AllergenWordLevel>>;
 }
+
+/** A word's own level: an allergen level, or `ignore` for a trace the household doesn't mind. */
+export type AllergenWordLevel = AllergenLevel | 'ignore';
 
 /**
  * A match: which allergen, at which level, and the words in the text that named it. `unchecked`
@@ -581,7 +590,7 @@ export function findAllergens(text: string, allergens: readonly AllergenToFind[]
       }
       entry = ALLERGENS[allergen.key];
     }
-    const { want, wantMax, notWanted, notMax } = compiled(allergen, entry);
+    const { want, wantMax, notWanted, notMax, wordLevel } = compiled(allergen, entry);
     if (want.size === 0) continue;
 
     // Positions covered by a name that is something else, so "peanut butter" keeps "butter" from
@@ -614,9 +623,16 @@ export function findAllergens(text: string, allergens: readonly AllergenToFind[]
         }
       }
     }
-    if (found.size > 0) {
-      hits.push({ label: allergen.label, level: allergen.level, words: [...found] });
+    // Each word at its own level; a hit warns at the strictest of them, and ignored words drop out.
+    const named: string[] = [];
+    let level: AllergenLevel | null = null;
+    for (const phrase of found) {
+      const own = wordLevel.get(phrase) ?? allergen.level;
+      if (own === 'ignore') continue;
+      named.push(phrase);
+      level = level === 'avoid' || own === 'avoid' ? 'avoid' : 'check';
     }
+    if (level !== null) hits.push({ label: allergen.label, level, words: named });
   }
   return hits;
 }
@@ -628,16 +644,25 @@ interface Compiled {
   wantMax: number;
   notWanted: ReadonlySet<string>;
   notMax: number;
+  /** Phrase (in matching form) to its own level. */
+  wordLevel: ReadonlyMap<string, AllergenWordLevel>;
 }
 
 const COMPILED = new Map<string, Compiled>();
 const COMPILED_LIMIT = 500;
 
 function compiled(allergen: AllergenToFind, entry: AllergenEntry | null): Compiled {
-  const cacheKey = `${allergen.key ?? ''}\u0001${allergen.words.join('\u0001')}`;
+  const levels = Object.entries(allergen.wordLevels ?? {});
+  const cacheKey = `${allergen.key ?? ''}\u0001${allergen.words.join('\u0001')}\u0002${levels
+    .map(([w, l]) => `${w}=${l}`)
+    .join('\u0001')}`;
   const seen = COMPILED.get(cacheKey);
   if (seen) return seen;
-  const want = new Set([...(entry?.words ?? []), ...allergen.words].flatMap(phraseKeys));
+  const want = new Set(
+    [...(entry?.words ?? []), ...allergen.words, ...levels.map(([w]) => w)].flatMap(phraseKeys),
+  );
+  const wordLevel = new Map<string, AllergenWordLevel>();
+  for (const [w, l] of levels) for (const k of phraseKeys(w)) wordLevel.set(k, l);
   want.delete('');
   const notWanted = new Set((entry?.not ?? []).map(phraseKey));
   notWanted.delete('');
@@ -648,6 +673,7 @@ function compiled(allergen: AllergenToFind, entry: AllergenEntry | null): Compil
     wantMax: Math.min(MAX_PHRASE_WORDS, Math.max(longest(want), want.size > 0 ? 3 : 0)),
     notWanted,
     notMax: longest(notWanted),
+    wordLevel,
   };
   if (COMPILED.size >= COMPILED_LIMIT) COMPILED.clear();
   COMPILED.set(cacheKey, result);
