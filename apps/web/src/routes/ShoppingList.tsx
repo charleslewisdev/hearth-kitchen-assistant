@@ -39,6 +39,8 @@ type Item = {
   position: number;
   // Missing on a list kept on this phone from before buy units (D77).
   buyUnit?: BuyUnit | null;
+  // Which recipes need how much (D63); missing on a list kept from before shares existed.
+  shares?: Array<{ recipeId: string; title: string; quantity: number | null; unit: string | null }>;
 };
 
 // Compose the "2 cups", "1 cup", "3" amount prefix. Empty when no quantity. A counted item
@@ -188,6 +190,7 @@ export function ShoppingList() {
         source: 'manual',
         sourceRecipeId: null,
         buyUnit: null,
+        shares: [],
         position: Number.MAX_SAFE_INTEGER,
       },
     ]),
@@ -260,6 +263,7 @@ export function ShoppingList() {
           source: 'manual',
           sourceRecipeId: null,
           buyUnit: null,
+          shares: [],
           position: Number.MAX_SAFE_INTEGER,
         },
       ],
@@ -632,6 +636,9 @@ function ItemRow({
   food: FoodActions;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const shares = item.shares ?? [];
+  // Detail on request (D63): the ⋯ opens what this line is for and what can be done with it.
+  const hasMenu = food !== null || shares.length > 0;
   // Added on this phone and not yet confirmed: the server has no id for it to tick or remove.
   const pending = item.id.startsWith(PENDING_PREFIX);
   const amount = shownAmount(item);
@@ -692,7 +699,7 @@ function ItemRow({
         >
           ×
         </button>
-        {food && (
+        {hasMenu && (
           <button
             type="button"
             className={styles.menuButton}
@@ -705,20 +712,33 @@ function ItemRow({
           </button>
         )}
       </div>
-      {food && menuOpen && (
+      {hasMenu && menuOpen && (
         <div className={styles.menu}>
-          <button
-            type="button"
-            className={styles.menuAction}
-            onClick={() => {
-              setMenuOpen(false);
-              food.onAlwaysHave();
-            }}
-          >
-            We always have this
-          </button>
+          {shares.length > 0 && (
+            <p className={styles.shares}>
+              For{' '}
+              {shares
+                .map((s) => {
+                  const amount = amountLabel(s.quantity, s.unit);
+                  return amount ? `${s.title} (${amount})` : s.title;
+                })
+                .join(', ')}
+            </p>
+          )}
+          {food && (
+            <button
+              type="button"
+              className={styles.menuAction}
+              onClick={() => {
+                setMenuOpen(false);
+                food.onAlwaysHave();
+              }}
+            >
+              We always have this
+            </button>
+          )}
           {/* Only on a bought line: one still to buy is already on its way home. */}
-          {done && (
+          {food && done && (
             <button
               type="button"
               className={styles.menuAction}

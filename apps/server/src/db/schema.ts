@@ -267,6 +267,27 @@ export const shoppingListItem = pgTable(
   (t) => ({ byList: index('shopping_list_item_list_idx').on(t.listId, t.position) }),
 );
 
+// One recipe's share of a list line (D63, D77): what a recipe add or Build shopping list put on it,
+// in the recipe line's own unit. A line merged from several recipes has one row per add; a servings
+// change that takes some off records a negative row, so the shares sum per recipe and unit. Rows go
+// with their line, and with their recipe.
+export const shoppingListItemSource = pgTable(
+  'shopping_list_item_source',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: household(),
+    itemId: uuid('item_id')
+      .notNull()
+      .references(() => shoppingListItem.id, { onDelete: 'cascade' }),
+    recipeId: uuid('recipe_id')
+      .notNull()
+      .references(() => recipe.id, { onDelete: 'cascade' }),
+    quantity: numeric('quantity'),
+    unit: text('unit'),
+  },
+  (t) => ({ byItem: index('shopping_list_item_source_item_idx').on(t.itemId) }),
+);
+
 // One recipe planned for one meal on one day (D44). A slot may hold several entries.
 // `plan_date` is the household's calendar day, with no zone. `added_to_list_at` is set when
 // Build shopping list adds the entry, so a second build adds only what is new. `list_servings` is

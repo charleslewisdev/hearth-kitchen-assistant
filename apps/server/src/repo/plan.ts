@@ -289,6 +289,7 @@ export async function syncListServings(
             foodId: candidate.foodId!,
             quantity: -diff,
             unit: candidate.unit,
+            recipeId: candidate.sourceRecipeId,
           });
         }
       }
