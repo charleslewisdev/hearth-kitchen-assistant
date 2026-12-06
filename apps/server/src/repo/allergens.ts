@@ -2,11 +2,11 @@ import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import {
   ALLERGENS,
+  allergenKeyForName,
   allergenWordProblem,
   findAllergens,
   isAllergenKey,
   type AllergenHit,
-  type AllergenKey,
   type AllergenLevel,
   type AllergenToFind,
 } from '@hearth/shared';
@@ -73,45 +73,28 @@ export async function addAllergen(
       .split(' ')
       .filter((w) => w !== '')
       .join(' ');
-    // "Corn" typed by hand is Hearth's corn, with all its words, not an empty one of the same name.
-    const same = (Object.keys(ALLERGENS) as AllergenKey[]).find(
-      (k) => ALLERGENS[k].label.toLowerCase() === label.toLowerCase(),
-    );
+    // "Corn" or "Tree nuts" typed by hand is Hearth's allergen, with all its words.
+    const same = allergenKeyForName(label);
     if (same) {
       key = same;
       label = ALLERGENS[same].label;
     }
   }
   // Adding one already watched never weakens it: "avoid" wins over "check", and the household's
-  // own row of the same name takes Hearth's words.
-  await withHousehold(householdId, async (tx) => {
-    const [existing] = await tx
-      .select()
-      .from(householdAllergen)
-      .where(
-        and(
-          eq(householdAllergen.householdId, householdId),
-          sql`lower(${householdAllergen.label}) = lower(${label})`,
-        ),
-      )
-      .for('update');
-    if (!existing) {
-      await tx
-        .insert(householdAllergen)
-        .values({ householdId, allergenKey: key, label, level: input.level })
-        .onConflictDoNothing();
-      return;
-    }
-    await tx
-      .update(householdAllergen)
-      .set({
-        allergenKey: existing.allergenKey ?? key,
-        level: existing.level === 'avoid' || input.level === 'avoid' ? 'avoid' : 'check',
-      })
-      .where(
-        and(eq(householdAllergen.householdId, householdId), eq(householdAllergen.id, existing.id)),
-      );
-  });
+  // own row of the same name takes Hearth's words. One statement, so two adds at once cannot
+  // leave the weaker level behind.
+  await withHousehold(householdId, (tx) =>
+    tx.execute(sql`
+      insert into household_allergen (household_id, allergen_key, label, level)
+      values (${householdId}, ${key}, ${label}, ${input.level})
+      on conflict (household_id, lower(label)) do update set
+        allergen_key = coalesce(household_allergen.allergen_key, excluded.allergen_key),
+        level = case
+          when household_allergen.level = 'avoid' or excluded.level = 'avoid' then 'avoid'::allergen_level
+          else 'check'::allergen_level
+        end
+    `),
+  );
 }
 
 async function ownAllergen(tx: Tx, householdId: string, id: string) {
@@ -189,7 +172,10 @@ export async function householdAllergensTx(tx: Tx, householdId: string): Promise
     level: a.level,
     key: a.key,
     // The household's own allergen is found by its name too, so "Mustard" matches "mustard".
-    words: [...a.words.map((w) => w.word), ...(a.key === null ? [a.label] : [])],
+    words: [
+      ...a.words.map((w) => w.word),
+      ...(a.key === null && allergenWordProblem(a.label) === null ? [a.label] : []),
+    ],
   }));
 }
 
@@ -229,12 +215,25 @@ class AllergenReader {
     private readonly allergens: readonly AllergenToFind[],
   ) {}
 
-  async recipeLines(
+  async recipeLines(recipeId: string): Promise<LineAllergens[]> {
+    return (await this.read(recipeId, new Set())).lines;
+  }
+
+  async recipeHits(recipeId: string): Promise<AllergenHit[]> {
+    return mergeHits((await this.recipeLines(recipeId)).map((l) => l.hits));
+  }
+
+  /**
+   * A recipe's lines, and the recipes up the path that a loop cut short while reading it. A
+   * result is kept only when nothing outside the recipe itself was cut: read from another
+   * place, it would see those recipes' lines too.
+   */
+  private async read(
     recipeId: string,
-    path: ReadonlySet<string> = new Set(),
-  ): Promise<LineAllergens[]> {
+    path: ReadonlySet<string>,
+  ): Promise<{ lines: LineAllergens[]; cuts: Set<string> }> {
     const done = this.lines.get(recipeId);
-    if (done) return done;
+    if (done) return { lines: done, cuts: new Set() };
     const rows = await this.tx
       .select({
         id: recipeIngredient.id,
@@ -253,29 +252,27 @@ class AllergenReader {
       )
       .orderBy(asc(recipeIngredient.position));
     const next = new Set(path).add(recipeId);
-    const out: LineAllergens[] = [];
-    let cutByLoop = false;
+    const lines: LineAllergens[] = [];
+    const cuts = new Set<string>();
     for (const row of rows) {
       const own = [row.rawText, row.foodName ?? '', row.note ?? ''].map((part) =>
         findAllergens(part, this.allergens),
       );
       let linked: AllergenHit[] = [];
-      if (row.linkedRecipeId !== null) {
-        if (next.has(row.linkedRecipeId)) cutByLoop = true;
-        else linked = await this.recipeHits(row.linkedRecipeId, next);
+      const target = row.linkedRecipeId;
+      if (target !== null) {
+        if (next.has(target)) cuts.add(target);
+        else {
+          const inner = await this.read(target, next);
+          linked = mergeHits(inner.lines.map((l) => l.hits));
+          for (const c of inner.cuts) cuts.add(c);
+        }
       }
-      out.push({ ingredientId: row.id, hits: mergeHits([...own, linked]) });
+      lines.push({ ingredientId: row.id, hits: mergeHits([...own, linked]) });
     }
-    // Kept for reuse unless a loop cut it short here; from elsewhere it may see more.
-    if (!cutByLoop) this.lines.set(recipeId, out);
-    return out;
-  }
-
-  async recipeHits(
-    recipeId: string,
-    path: ReadonlySet<string> = new Set(),
-  ): Promise<AllergenHit[]> {
-    return mergeHits((await this.recipeLines(recipeId, path)).map((l) => l.hits));
+    cuts.delete(recipeId);
+    if (cuts.size === 0) this.lines.set(recipeId, lines);
+    return { lines, cuts };
   }
 }
 

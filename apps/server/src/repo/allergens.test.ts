@@ -133,6 +133,42 @@ describe('household allergens (D66)', () => {
     expect(lines[0]!.hits[0]).toMatchObject({ label: 'Sesame', words: ['tahini'] });
   });
 
+  it('gives every recipe in a loop everything in the loop, whichever is read first', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { key: 'shellfish', level: 'avoid' });
+    const p = await createRecipe(a, {
+      title: 'P',
+      servings: 1,
+      ingredientLines: ['1 lb shrimp', '1 cup rice'],
+    });
+    const c = await createRecipe(a, { title: 'C', servings: 1, ingredientLines: ['1 [[P]]'] });
+    const b = await createRecipe(a, { title: 'B', servings: 1, ingredientLines: ['1 [[C]]'] });
+    // P links B, so P -> B -> C -> P; saving refuses a loop, so write it in the table.
+    await withHousehold(a, (tx) =>
+      tx
+        .update(recipeIngredient)
+        .set({ linkedRecipeId: b.id })
+        .where(and(eq(recipeIngredient.recipeId, p.id), eq(recipeIngredient.position, 1))),
+    );
+    await addEntry(a, { date: WED, meal: 'lunch', recipeId: p.id, servings: 1 });
+    await addEntry(a, { date: WED, meal: 'dinner', recipeId: b.id, servings: 1 });
+    const entries = (await getWeek(a, WED)).entries;
+    for (const e of entries) expect(e.allergens.map((h) => h.label)).toEqual(['Shellfish']);
+    expect(c.id).toBeTruthy();
+  });
+
+  it('maps a typed common name to Hearth’s allergen, and two adds at once keep the stricter level', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { label: 'Tree nuts', level: 'avoid' });
+    expect((await listAllergens(a))[0]).toMatchObject({ key: 'tree-nut', label: 'Tree nut' });
+    await Promise.all([
+      addAllergen(a, { key: 'milk', level: 'check' }),
+      addAllergen(a, { label: 'Dairy', level: 'avoid' }),
+    ]);
+    const milk = (await listAllergens(a)).find((x) => x.key === 'milk');
+    expect(milk?.level).toBe('avoid');
+  });
+
   it('treats a typed name Hearth knows as Hearth’s allergen, and never weakens one on a re-add', async () => {
     const a = await createHousehold();
     await addAllergen(a, { label: 'corn', level: 'check' });

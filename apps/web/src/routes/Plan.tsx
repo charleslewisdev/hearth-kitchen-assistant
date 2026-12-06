@@ -216,7 +216,7 @@ export function Plan() {
         {/* A week cached before allergens were checked carries none: say so, never imply none. */}
         {entries.some((e) => e.allergens === undefined) && (
           <p className={styles.error} role="alert">
-            This week was saved on your phone before allergy checks. Refresh to check it.
+            This week was loaded before allergy checks existed. Refresh the page to check it.
           </p>
         )}
         <div className={styles.headRow}>

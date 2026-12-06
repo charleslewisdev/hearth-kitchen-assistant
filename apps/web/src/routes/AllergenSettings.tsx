@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
   ALLERGENS,
+  allergenKeyForName,
   allergenWordProblem,
   type AllergenKey,
   type AllergenLevel,
@@ -36,10 +37,7 @@ export function AllergenSettings() {
   const watched = allergens.data ?? [];
   // Offered unless watched already, by Hearth's name or the household's own of the same name.
   const known = (Object.keys(ALLERGENS) as AllergenKey[]).filter(
-    (k) =>
-      !watched.some(
-        (w) => w.key === k || w.label.toLowerCase() === ALLERGENS[k].label.toLowerCase(),
-      ),
+    (k) => !watched.some((w) => w.key === k || allergenKeyForName(w.label) === k),
   );
   // Removing an allergy stops every warning for it, so it asks first.
   const [removing, setRemoving] = useState<string | null>(null);

@@ -8,6 +8,10 @@ import { trpc } from '../lib/trpc';
 // create/update mutations. Stub just those hooks.
 vi.mock('../lib/trpc', () => ({
   trpc: {
+    useUtils: vi.fn(() => ({
+      allergen: { forRecipe: { invalidate: vi.fn() } },
+      plan: { week: { invalidate: vi.fn() } },
+    })),
     recipe: {
       sourceNames: {
         useQuery: vi.fn(() => ({ data: [{ name: 'The Newlywed Cookbook', count: 9 }] })),

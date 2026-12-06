@@ -24,7 +24,16 @@ export interface AllergenEntry {
 export const ALLERGENS = {
   peanut: {
     label: 'Peanut',
-    words: ['peanut', 'groundnut', 'arachis oil', 'peanut butter', 'peanut oil', 'goober'],
+    words: [
+      'peanut',
+      'groundnut',
+      'arachis oil',
+      'peanut butter',
+      'peanut oil',
+      'goober',
+      'peanutbutter',
+      'pb and j',
+    ],
   },
   'tree-nut': {
     label: 'Tree nut',
@@ -101,6 +110,11 @@ export const ALLERGENS = {
       'burrata',
       'provolone',
       'swiss cheese',
+      'margarine',
+      'milk chocolate',
+      'chocolate chip',
+      'quesadilla',
+      'half n half',
     ],
     not: [
       'peanut butter',
@@ -179,6 +193,17 @@ export const ALLERGENS = {
       'biscuit',
       'pie crust',
       'puff pastry',
+      'dough',
+      'pizza dough',
+      'cookie',
+      'crouton',
+      'dumpling',
+      'wonton',
+      'pretzel',
+      'bagel',
+      'croissant',
+      'pancake mix',
+      'roux',
     ],
     not: [
       'almond flour',
@@ -210,6 +235,8 @@ export const ALLERGENS = {
       'soy milk',
       'soy lecithin',
       'natto',
+      'teriyaki',
+      'hoisin',
     ],
   },
   fish: {
@@ -285,6 +312,11 @@ export const ALLERGENS = {
       'xo sauce',
       'clamato',
       'octopi',
+      'mollusk',
+      'escargot',
+      'snail',
+      'surimi',
+      'imitation crab',
       'shellfish stock',
       'seafood stock',
     ],
@@ -309,6 +341,14 @@ export const ALLERGENS = {
       'corn meal',
       'polenta',
       'grits',
+      'ketchup',
+      'barbecue sauce',
+      'bbq sauce',
+      'pancake syrup',
+      'glucose',
+      'caramel color',
+      'modified food starch',
+      'tamale',
       'hominy',
       'masa',
       'masa harina',
@@ -343,6 +383,36 @@ export const ALLERGENS = {
 } as const satisfies Record<string, AllergenEntry>;
 
 export type AllergenKey = keyof typeof ALLERGENS;
+
+/** Other names a cook may type for an allergen Hearth knows. */
+const ALIASES: Record<string, AllergenKey> = {
+  dairy: 'milk',
+  lactose: 'milk',
+  nut: 'tree-nut',
+  'tree nut': 'tree-nut',
+  groundnut: 'peanut',
+  soya: 'soy',
+  soybean: 'soy',
+  'sesame seed': 'sesame',
+  gluten: 'wheat',
+  seafood: 'shellfish',
+  crustacean: 'shellfish',
+  maize: 'corn',
+};
+
+/**
+ * The allergen Hearth knows by this name, typed any way ("Tree nuts", "Eggs", "Dairy"), or null.
+ */
+export function allergenKeyForName(name: string): AllergenKey | null {
+  for (const form of phraseKeys(name)) {
+    for (const key of Object.keys(ALLERGENS) as AllergenKey[]) {
+      if (form === key.replace('-', ' ') || form === phraseKey(ALLERGENS[key].label)) return key;
+    }
+    const alias = ALIASES[form];
+    if (alias) return alias;
+  }
+  return null;
+}
 
 export function isAllergenKey(key: string): key is AllergenKey {
   return Object.prototype.hasOwnProperty.call(ALLERGENS, key);
@@ -399,25 +469,58 @@ const INVISIBLE: ReadonlySet<string> = new Set([
   '\u200d',
   '\u2060',
   '\ufeff',
+  '\u200e',
+  '\u200f',
 ]);
 
+/** Characters that join a word to the next rather than separate two items: spaces, hyphens, quotes. */
+const JOINERS: ReadonlySet<string> = new Set([' ', '\t', '-', '\u2010', '\u2011', "'", '\u2019']);
+
 export function allergenWords(text: string): string[] {
+  return tokenize(text).words;
+}
+
+/**
+ * The text's words, and after which of them the text broke at punctuation (a comma, a
+ * semicolon, a bracket), so a name that is something else is never read across two items:
+ * "oyster, mushrooms" is not oyster mushrooms. One pass over the characters.
+ */
+function tokenize(text: string): { words: string[]; breakAfter: boolean[] } {
   const words: string[] = [];
+  const breakAfter: boolean[] = [];
   let current = '';
+  const end = () => {
+    if (current !== '') {
+      words.push(current);
+      breakAfter.push(false);
+      current = '';
+    }
+  };
   // NFKD takes ligatures and full-width letters apart ("ﬂour" is "flour") as well as accents.
   for (const ch of text.normalize('NFKD').toLowerCase()) {
     // Soft hyphens and zero-width characters from a scraped page join, not split: "pea\u00adnut".
     if (INVISIBLE.has(ch)) continue;
-    // Accents fall away ("crème" is "creme"); letters and digits build a word.
-    if (ch >= '̀' && ch <= 'ͯ') continue;
-    if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) current += ch;
-    else if (current !== '') {
-      words.push(current);
-      current = '';
+    // Accents fall away ("crème" is "creme").
+    if (ch >= '\u0300' && ch <= '\u036f') continue;
+    const letter = ch >= 'a' && ch <= 'z';
+    const digit = ch >= '0' && ch <= '9';
+    if (letter || digit) {
+      // "2eggs" from a scan is 2 eggs.
+      if (letter && current !== '' && /[0-9]/.test(current[current.length - 1]!)) end();
+      current += ch;
+      continue;
+    }
+    end();
+    if (ch === '&') {
+      // "half & half" is half and half.
+      words.push('and');
+      breakAfter.push(false);
+    } else if (!JOINERS.has(ch) && breakAfter.length > 0) {
+      breakAfter[breakAfter.length - 1] = true;
     }
   }
-  if (current !== '') words.push(current);
-  return words;
+  end();
+  return { words, breakAfter };
 }
 
 /** A phrase in the dictionary's own form, so "Half-and-half" and "half and half" are one key. */
@@ -460,7 +563,7 @@ export function allergenWordProblem(word: string): string | null {
  * set lookup.
  */
 export function findAllergens(text: string, allergens: readonly AllergenToFind[]): AllergenHit[] {
-  const words = allergenWords(text);
+  const { words, breakAfter } = tokenize(text);
   const hits: AllergenHit[] = [];
   for (const allergen of allergens) {
     let entry: AllergenEntry | null = null;
@@ -483,8 +586,12 @@ export function findAllergens(text: string, allergens: readonly AllergenToFind[]
     const found = new Set<string>();
     for (let start = 0; start < words.length; start++) {
       for (let n = Math.min(MAX_PHRASE_WORDS, words.length - start); n >= 1; n--) {
+        // A name that is something else never spans punctuation.
+        let broken = false;
+        for (let i = start; i < start + n - 1; i++) broken ||= breakAfter[i]!;
+        if (broken) continue;
         const run = words.slice(start, start + n);
-        if (matchesAny(run, notWanted)) {
+        if (matchesAny(run, notWanted, false)) {
           for (let i = start; i < start + n; i++) excluded[i] = true;
           break;
         }
@@ -514,7 +621,7 @@ export function findAllergens(text: string, allergens: readonly AllergenToFind[]
  * The phrase in `set` these words spell, trying each word's plural-free form on the last word
  * and on every word of a one-word run, or null. A phrase's inner words match as written.
  */
-function matchesAny(run: string[], set: ReadonlySet<string>): string | null {
+function matchesAny(run: string[], set: ReadonlySet<string>, join = true): string | null {
   if (set.size === 0) return null;
   const head = run.slice(0, -1).join(' ');
   for (const last of forms(run[run.length - 1]!)) {
@@ -522,7 +629,8 @@ function matchesAny(run: string[], set: ReadonlySet<string>): string | null {
     if (set.has(phrase)) return phrase;
   }
   // Split or hyphenated spellings of a one-word name: "shell-fish", "pea nuts", "corn-bread".
-  if (run.length > 1 && run.length <= 3) {
+  // Never for names that are something else: "pepper corn" must not become peppercorn and hide corn.
+  if (join && run.length > 1 && run.length <= 3) {
     for (const joined of forms(run.join(''))) if (set.has(joined)) return joined;
   }
   return null;

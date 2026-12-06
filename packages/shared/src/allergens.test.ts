@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ALLERGENS,
+  allergenKeyForName,
   allergenWordProblem,
   findAllergens,
   type AllergenKey,
@@ -34,6 +35,16 @@ describe('findAllergens (D66)', () => {
     ['2 tbsp corn-starch', 'corn'],
     ['1 tbsp cornstarch', 'corn'],
     ['1 cup masa harina', 'corn'],
+    ['1 red bell pepper, corn and onion, diced', 'corn'],
+    ['2 cups pepper corn relish', 'corn'],
+    ['oyster, mushrooms', 'shellfish'],
+    ['1 diced apple, butter for the pan', 'milk'],
+    ['rice; milk to thin', 'milk'],
+    ['2eggs, beaten', 'egg'],
+    ['1 cup half & half', 'milk'],
+    ['1/4 cup ketchup', 'corn'],
+    ['4 oz surimi', 'shellfish'],
+    ['2 tbsp hoisin', 'soy'],
     ['2 tbsp tamari', 'wheat'],
     ['1 cup shell-fish stock', 'shellfish'],
     ['1/2 cup pea-nuts', 'peanut'],
@@ -94,6 +105,15 @@ describe('findAllergens (D66)', () => {
     expect(findAllergens('3 Tbsp dextroses', [find('corn', 'avoid', ['dextrose'])])).toHaveLength(
       1,
     );
+  });
+
+  it('knows an allergen typed any way', () => {
+    expect(allergenKeyForName('Tree nuts')).toBe('tree-nut');
+    expect(allergenKeyForName('Peanuts')).toBe('peanut');
+    expect(allergenKeyForName('Eggs')).toBe('egg');
+    expect(allergenKeyForName('dairy')).toBe('milk');
+    expect(allergenKeyForName('Sesame seeds')).toBe('sesame');
+    expect(allergenKeyForName('Mustard')).toBeNull();
   });
 
   it('says why a household word could never match', () => {
