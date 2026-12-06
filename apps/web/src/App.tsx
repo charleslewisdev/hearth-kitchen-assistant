@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
-import { BrowserRouter, Outlet, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Routes, Route } from 'react-router-dom';
 import { trpc, trpcClient } from './lib/trpc';
 import { authClient } from './lib/auth';
 import { queryClient } from './lib/query-client';
@@ -34,6 +34,7 @@ import { RecipeEdit } from './routes/RecipeEdit';
 import { RecipeView } from './routes/RecipeView';
 import { CookMode } from './routes/CookMode';
 import { ShoppingList } from './routes/ShoppingList';
+import { NotFound } from './routes/NotFound';
 import { Household } from './routes/Household';
 import { Plan } from './routes/Plan';
 import { Foods } from './routes/Foods';
@@ -275,6 +276,9 @@ export function App() {
                 {/* The "More" tab is the household: who is in it, and who has been asked. */}
                 <Route path="/more" element={<Household />} />
                 <Route path="/foods" element={<Foods />} />
+                {/* The address people guess for the household page. */}
+                <Route path="/household" element={<Navigate to="/more" replace />} />
+                <Route path="*" element={<NotFound />} />
               </Route>
             </Route>
           </Routes>

@@ -342,10 +342,30 @@ async function countsTx(
   return { toAdd: Number(row?.toAdd ?? 0), skipped: Number(row?.skipped ?? 0) };
 }
 
-// What Build shopping list would do now: meals it would add, and earlier ones it would skip.
+// What Build shopping list would do now: meals it would add, and earlier ones it would skip, and
+// the first few days the meals to add fall on, so the planner can say when they are in another
+// week than the one on screen.
 export async function toBuild(
   householdId: string,
   today: string,
-): Promise<{ toAdd: number; skipped: number }> {
-  return withHousehold(householdId, (tx) => countsTx(tx, householdId, today));
+): Promise<{ toAdd: number; skipped: number; dates: string[] }> {
+  return withHousehold(householdId, async (tx) => {
+    const counts = await countsTx(tx, householdId, today);
+    const rows = await tx
+      .selectDistinct({ date: mealPlanEntry.planDate })
+      .from(mealPlanEntry)
+      .where(
+        and(
+          eq(mealPlanEntry.householdId, householdId),
+          isNull(mealPlanEntry.addedToListAt),
+          gte(mealPlanEntry.planDate, today),
+        ),
+      )
+      .orderBy(asc(mealPlanEntry.planDate))
+      .limit(TO_BUILD_DATES);
+    return { ...counts, dates: rows.map((r) => r.date) };
+  });
 }
+
+/** How many days `toBuild` names. */
+const TO_BUILD_DATES = 3;
