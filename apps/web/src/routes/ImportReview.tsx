@@ -109,6 +109,9 @@ interface Reviewed<T> {
   raw: string | null;
 }
 
+/** The most servings a recipe may state, as a Markdown file may (`parseRecipeMarkdown`). */
+const MAX_SERVINGS = 1_000_000;
+
 function reviewed<T>(f: { value: T; confidence: 'high' | 'low'; raw: string | null }): Reviewed<T> {
   return { value: f.value, flagged: f.confidence === 'low', raw: f.raw };
 }
@@ -229,11 +232,17 @@ export function ImportReview({
   // A page that gave no yield starts empty and must be answered (#45): a 1 saved by accident
   // scales every amount by four when the meal is planned for four.
   const [servingsText, setServingsText] = useState(() =>
-    draft.servings.raw === null && draft.servings.confidence === 'low'
+    // No yield at all, or a guessed 1 read out of "1 loaf" or "Makes a dozen": a count of
+    // things, not of people.
+    draft.servings.confidence === 'low' &&
+    (draft.servings.raw === null || draft.servings.value === 1)
       ? ''
       : String(draft.servings.value),
   );
-  const servingsCount = /^\d{1,4}$/.test(servingsText.trim()) ? Number(servingsText.trim()) : 0;
+  const typed = servingsText.trim();
+  // A whole number up to what a Markdown file may state.
+  const servingsCount =
+    /^\d{1,7}$/.test(typed) && Number(typed) <= MAX_SERVINGS ? Number(typed) : 0;
   const servingsMissing = servingsCount < 1;
   // The high end when the source gave a range ("Serves 4-6"), as the box holds it (D53).
   const [servingsHighText, setServingsHighText] = useState(() =>
@@ -390,7 +399,7 @@ export function ImportReview({
               min={1}
               inputMode="numeric"
               required
-              className={servings.flagged ? styles.inputFlagged : styles.input}
+              className={servings.flagged || servingsMissing ? styles.inputFlagged : styles.input}
               aria-describedby={describedBy('servings-flag', servings.flagged)}
               aria-invalid={servingsMissing}
               value={servingsText}
@@ -419,7 +428,7 @@ export function ImportReview({
         {servings.flagged && (
           <Flag id="servings-flag">
             {servings.raw === null
-              ? `The ${noun} did not say how many this serves. How many does it?`
+              ? `The ${noun} did not say how many this serves. How many does it serve?`
               : kind === 'url'
                 ? `The page said “${servings.raw}”, which is a yield rather than a serving count.`
                 : `Read out of “${servings.raw}”.`}
@@ -631,12 +640,18 @@ export function ImportReview({
         )}
 
         {servingsMissing && (
-          <p className={styles.hint} role="status">
+          <p id="servings-needed" className={styles.hint} role="status">
             Say how many this serves to save it.
           </p>
         )}
         <div className={styles.actions}>
-          <button type="button" className={styles.primary} onClick={handleSave} disabled={!canSave}>
+          <button
+            type="button"
+            className={styles.primary}
+            onClick={handleSave}
+            disabled={!canSave}
+            aria-describedby={servingsMissing ? 'servings-needed' : undefined}
+          >
             {keeping ? 'Keeping the pages…' : create.isPending ? 'Saving…' : 'Save recipe'}
           </button>
           <button type="button" className={styles.secondary} onClick={onCancel}>
