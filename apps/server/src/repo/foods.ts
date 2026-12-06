@@ -1,6 +1,12 @@
 import { and, asc, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
-import { normalizeFoodName, departmentFor, STARTER_STAPLES } from '@hearth/shared';
+import {
+  normalizeFoodName,
+  departmentFor,
+  defaultBuyUnit,
+  STARTER_STAPLES,
+  type BuyUnit,
+} from '@hearth/shared';
 import {
   food,
   householdSettings,
@@ -30,6 +36,7 @@ export async function findOrCreateFood(
     .where(and(eq(food.householdId, householdId), eq(food.normalizedName, normalizedName)));
   if (existing) return existing;
 
+  const buy = defaultBuyUnit(normalizedName);
   const [created] = await tx
     .insert(food)
     .values({
@@ -37,6 +44,7 @@ export async function findOrCreateFood(
       name: rawFoodName,
       normalizedName,
       department: departmentFor(normalizedName),
+      ...buyUnitColumns(buy),
     })
     .returning();
   return created!;
@@ -95,6 +103,8 @@ export interface FoodRow {
   alwaysHave: boolean;
   /** Running low: the next Build shopping list adds it. */
   needNext: boolean;
+  /** How the store sells it (D77), or null. */
+  buyUnit: BuyUnit | null;
   /** How many recipe ingredient lines point at it. Zero means nothing but maybe a list item. */
   uses: number;
 }
@@ -109,6 +119,9 @@ export async function listFoods(householdId: string): Promise<FoodRow[]> {
         department: food.department,
         alwaysHave: food.alwaysHave,
         needNext: food.needNext,
+        buyUnitName: food.buyUnit,
+        buyUnitSize: food.buyUnitSize,
+        buyUnitOf: food.buyUnitOf,
         uses: count(recipeIngredient.id),
       })
       .from(food)
@@ -116,7 +129,11 @@ export async function listFoods(householdId: string): Promise<FoodRow[]> {
       .where(eq(food.householdId, householdId))
       .groupBy(food.id)
       .orderBy(asc(food.normalizedName), asc(food.id));
-    return rows.map((r) => ({ ...r, uses: Number(r.uses) }));
+    return rows.map(({ buyUnitName, buyUnitSize, buyUnitOf, ...r }) => ({
+      ...r,
+      buyUnit: toBuyUnit(buyUnitName, buyUnitSize, buyUnitOf),
+      uses: Number(r.uses),
+    }));
   });
 }
 
@@ -346,5 +363,38 @@ export async function answerStarterStaples(householdId: string, foodIds: string[
         target: householdSettings.householdId,
         set: { starterStaplesOfferedAt: sql`now()` },
       });
+  });
+}
+
+// The three buy-unit columns for a buy unit, all null for none, as the check constraint wants.
+export function buyUnitColumns(buy: BuyUnit | null) {
+  return {
+    buyUnit: buy?.unit ?? null,
+    buyUnitSize: buy ? String(buy.size) : null,
+    buyUnitOf: buy?.of ?? null,
+  };
+}
+
+// A buy unit from its columns; null unless the unit and a size are both there.
+export function toBuyUnit(
+  unit: string | null,
+  size: string | null,
+  of: string | null,
+): BuyUnit | null {
+  return unit === null || size === null ? null : { unit, size: Number(size), of };
+}
+
+// Set how the store sells a food, or clear it with null (D77).
+export async function setBuyUnit(
+  householdId: string,
+  id: string,
+  buy: BuyUnit | null,
+): Promise<void> {
+  return withHousehold(householdId, async (tx) => {
+    await ownFood(tx, householdId, id);
+    await tx
+      .update(food)
+      .set(buyUnitColumns(buy))
+      .where(and(eq(food.householdId, householdId), eq(food.id, id)));
   });
 }

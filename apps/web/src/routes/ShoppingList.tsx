@@ -9,10 +9,12 @@ import {
 } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  inBuyUnits,
   listAmountText,
   MAX_LIST_AMOUNT_LENGTH,
   parseListAmount,
   shoppingQuantity,
+  type BuyUnit,
 } from '@hearth/shared';
 import { trpc } from '../lib/trpc';
 import { departmentStyle } from '../lib/departments';
@@ -35,12 +37,25 @@ type Item = {
   source: 'recipe' | 'manual';
   sourceRecipeId: string | null;
   position: number;
+  // Missing on a list kept on this phone from before buy units (D77).
+  buyUnit?: BuyUnit | null;
 };
 
 // Compose the "2 cups", "1 cup", "3" amount prefix. Empty when no quantity. A counted item
 // reads as whole ones to buy ("17 cloves", not "16.17"); the stored quantity stays exact.
 function amountLabel(stored: number | null, unit: string | null): string {
   return listAmountText(shoppingQuantity(stored, unit), unit);
+}
+
+/**
+ * What the list shows for an item: its amount in the food's buy unit when it converts ("1 head"
+ * for 8 cloves), else in its own unit (D77). The amount itself stays stored in recipe units.
+ */
+function shownAmount(item: Pick<Item, 'quantity' | 'unit' | 'buyUnit'>): string {
+  const bought = inBuyUnits(item.quantity, item.unit, item.buyUnit ?? null);
+  return bought
+    ? listAmountText(bought.quantity, bought.unit)
+    : amountLabel(item.quantity, item.unit);
 }
 
 /** What an amount edit sends: the text typed, and the amount the item had when the edit began. */
@@ -172,6 +187,7 @@ export function ShoppingList() {
         checked: false,
         source: 'manual',
         sourceRecipeId: null,
+        buyUnit: null,
         position: Number.MAX_SAFE_INTEGER,
       },
     ]),
@@ -243,6 +259,7 @@ export function ShoppingList() {
           checked: false,
           source: 'manual',
           sourceRecipeId: null,
+          buyUnit: null,
           position: Number.MAX_SAFE_INTEGER,
         },
       ],
@@ -404,11 +421,11 @@ export function ShoppingList() {
         <ShoppingListPrint
           sections={sections.map(({ department, items }) => ({
             department,
-            items: items.map(({ id, name, note, quantity, unit }) => ({
-              id,
-              name,
-              note,
-              amount: amountLabel(quantity, unit),
+            items: items.map((item) => ({
+              id: item.id,
+              name: item.name,
+              note: item.note,
+              amount: shownAmount(item),
             })),
           }))}
         />
@@ -617,7 +634,9 @@ function ItemRow({
   const [menuOpen, setMenuOpen] = useState(false);
   // Added on this phone and not yet confirmed: the server has no id for it to tick or remove.
   const pending = item.id.startsWith(PENDING_PREFIX);
-  const amount = amountLabel(item.quantity, item.unit);
+  const amount = shownAmount(item);
+  // The amount in recipe units, when the buy unit shows something else: what the editor opens on.
+  const stored = amountLabel(item.quantity, item.unit);
   // The amount the cook was looking at when they opened the box. Kept from that moment, not read
   // at Save, so a change from another phone that arrives meanwhile is caught as a clash (D54).
   const [editingFrom, setEditingFrom] = useState<AmountEdit['seen'] | null>(null);
@@ -657,7 +676,9 @@ function ItemRow({
           aria-expanded={editing}
           // Starts with the words on the button, so a voice user can say what they see.
           aria-label={
-            amount ? `${amount}, change amount of ${item.name}` : `Add amount for ${item.name}`
+            amount
+              ? `${amount}${stored !== amount ? ` (${stored})` : ''}, change amount of ${item.name}`
+              : `Add amount for ${item.name}`
           }
         >
           {amount ? <span>{amount}</span> : 'Add amount'}

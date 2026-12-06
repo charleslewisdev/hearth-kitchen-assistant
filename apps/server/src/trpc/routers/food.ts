@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { router, protectedProcedure } from '../trpc';
-import { DEPARTMENTS } from '@hearth/shared';
+import { BUY_UNITS, CANONICAL_UNITS, DEPARTMENTS } from '@hearth/shared';
 import {
   answerStarterStaples,
   deleteAllUnusedFoods,
@@ -10,6 +10,7 @@ import {
   renameFood,
   searchFoods,
   setAlwaysHave,
+  setBuyUnit,
   setFoodDepartment,
   starterStaplesOffer,
 } from '../../repo/foods';
@@ -55,6 +56,21 @@ export const foodRouter = router({
   setAlwaysHave: protectedProcedure
     .input(z.object({ id: z.string().uuid(), alwaysHave: z.boolean() }))
     .mutation(({ ctx, input }) => setAlwaysHave(ctx.householdId, input.id, input.alwaysHave)),
+  // How the store sells a food (D77), or null to show recipe units.
+  setBuyUnit: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        buyUnit: z
+          .object({
+            unit: z.enum(BUY_UNITS as [string, ...string[]]),
+            size: z.number().positive().max(10_000),
+            of: z.enum(CANONICAL_UNITS).nullable(),
+          })
+          .nullable(),
+      }),
+    )
+    .mutation(({ ctx, input }) => setBuyUnit(ctx.householdId, input.id, input.buyUnit)),
   // The starter set offered at the first Build shopping list, and the cook's answer to it.
   starterStaples: protectedProcedure.query(({ ctx }) => starterStaplesOffer(ctx.householdId)),
   answerStarterStaples: protectedProcedure

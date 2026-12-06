@@ -457,6 +457,44 @@ describe('an amount edit shows at once, and says when another phone got there fi
   });
 });
 
+describe('buy units (D77)', () => {
+  it('shows the summed amount in the buy unit, and the recipe amount to a screen reader', () => {
+    mockQuery([
+      makeItem({
+        id: 'i1',
+        foodId: 'f1',
+        name: 'garlic',
+        quantity: 8,
+        unit: 'clove',
+        buyUnit: { unit: 'head', size: 10, of: 'clove' },
+      }),
+      makeItem({ id: 'i2', name: 'Milk', buyUnit: { unit: 'dozen', size: 12, of: null } }),
+    ]);
+    renderList();
+    expect(screen.getByText('1 head')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '1 head (8 cloves), change amount of garlic' }),
+    ).toBeInTheDocument();
+    // 1 gal does not convert to dozens, so it stays as it is.
+    expect(screen.getByText('1 gal')).toBeInTheDocument();
+  });
+
+  it('opens the editor on the recipe amount', () => {
+    mockQuery([
+      makeItem({
+        foodId: 'f1',
+        name: 'garlic',
+        quantity: 8,
+        unit: 'clove',
+        buyUnit: { unit: 'head', size: 10, of: 'clove' },
+      }),
+    ]);
+    renderList();
+    fireEvent.click(screen.getByRole('button', { name: /change amount of garlic/ }));
+    expect(screen.getByLabelText('Amount of garlic')).toHaveValue('8 cloves');
+  });
+});
+
 describe('things you always have, and Running low (D65)', () => {
   const salt = { foodId: 'f-salt', name: 'salt', department: 'Pantry' };
 

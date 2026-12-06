@@ -43,10 +43,20 @@ export const food = pgTable(
     alwaysHave: boolean('always_have').notNull().default(false),
     // Running low: the next Build shopping list adds it once and clears this.
     needNext: boolean('need_next').notNull().default(false),
+    // How the store sells it (D77): a head of garlic holds about 10 cloves, so `buy_unit` 'head',
+    // `buy_unit_size` 10, `buy_unit_of` 'clove'. A null `buy_unit_of` counts whole ones (a dozen
+    // eggs is 12). The list stores recipe units and shows buy units.
+    buyUnit: text('buy_unit'),
+    buyUnitSize: numeric('buy_unit_size'),
+    buyUnitOf: text('buy_unit_of'),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
   (t) => ({
     byHouseholdNorm: index('food_household_norm_idx').on(t.householdId, t.normalizedName),
+    buyUnitWhole: check(
+      'food_buy_unit_whole',
+      sql`(${t.buyUnit} is null and ${t.buyUnitSize} is null and ${t.buyUnitOf} is null) or (${t.buyUnit} is not null and ${t.buyUnitSize} > 0)`,
+    ),
   }),
 );
 

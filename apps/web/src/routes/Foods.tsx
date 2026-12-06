@@ -1,5 +1,13 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { DEPARTMENTS, normalizeFoodName } from '@hearth/shared';
+import {
+  BUY_UNITS,
+  CANONICAL_UNITS,
+  DEPARTMENTS,
+  defaultBuyUnit,
+  normalizeFoodName,
+  unitLabel,
+  type BuyUnit,
+} from '@hearth/shared';
 import { FOOD_NAME_TAKEN_MESSAGE } from '@hearth/server/src/messages';
 import { trpc } from '../lib/trpc';
 import styles from './Foods.module.css';
@@ -13,6 +21,7 @@ type Food = {
   department: string | null;
   alwaysHave: boolean;
   needNext: boolean;
+  buyUnit: BuyUnit | null;
   uses: number;
 };
 
@@ -257,6 +266,7 @@ function FoodEditor({
           Merge
         </button>
       </div>
+      <BuyUnitEditor food={food} onChange={onChange} />
       {food.uses === 0 && (
         <button type="button" className={styles.textButton} onClick={() => void doRemove()}>
           Delete this unused food
@@ -268,5 +278,88 @@ function FoodEditor({
         </p>
       )}
     </div>
+  );
+}
+
+/** The select's value for "whole ones": a dozen eggs is 12 eggs, not 12 of a unit. */
+const WHOLE = '';
+
+/**
+ * How the store sells a food (D77), so the list can say "1 head" rather than "8 cloves". Starts
+ * from the household's setting, or from Hearth's suggestion for a well-known food.
+ */
+function BuyUnitEditor({ food, onChange }: { food: Food; onChange: () => void }) {
+  const start = food.buyUnit ?? defaultBuyUnit(food.name);
+  const [unit, setUnit] = useState(start?.unit ?? '');
+  const [size, setSize] = useState(start ? String(start.size) : '');
+  const [of, setOf] = useState(start?.of ?? WHOLE);
+  const save = trpc.food.setBuyUnit.useMutation({ onSuccess: onChange });
+  const sizeNumber = Number(size);
+  const valid = unit === '' || (Number.isFinite(sizeNumber) && sizeNumber > 0);
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!valid) return;
+    save.mutate({
+      id: food.id,
+      buyUnit:
+        unit === ''
+          ? null
+          : {
+              unit: unit as BuyUnit['unit'],
+              size: sizeNumber,
+              of: of === WHOLE ? null : (of as (typeof CANONICAL_UNITS)[number]),
+            },
+    });
+  }
+
+  return (
+    <form className={styles.editRow} onSubmit={submit}>
+      <label className={styles.editLabel}>
+        Buy it by
+        <select value={unit} onChange={(e) => setUnit(e.target.value)}>
+          <option value="">The recipe’s units</option>
+          {BUY_UNITS.map((u) => (
+            <option key={u} value={u}>
+              the {u}
+            </option>
+          ))}
+        </select>
+      </label>
+      {unit !== '' && (
+        <>
+          <label className={styles.editLabel}>
+            One {unit} holds
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              value={size}
+              onChange={(e) => setSize(e.target.value)}
+              aria-invalid={!valid}
+            />
+          </label>
+          <label className={styles.editLabel}>
+            <select value={of} onChange={(e) => setOf(e.target.value)} aria-label="Measured in">
+              <option value={WHOLE}>whole ones</option>
+              {CANONICAL_UNITS.filter((u) => u !== unit).map((u) => (
+                <option key={u} value={u}>
+                  {unitLabel(u, 2)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+      <button type="submit" className={styles.button} disabled={!valid || save.isPending}>
+        Save
+      </button>
+      {save.isError && (
+        <p className={styles.error} role="alert">
+          Couldn’t save that. Please try again.
+        </p>
+      )}
+    </form>
   );
 }
