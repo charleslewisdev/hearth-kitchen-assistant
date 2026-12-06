@@ -109,6 +109,9 @@ interface Reviewed<T> {
   raw: string | null;
 }
 
+/** The most servings a recipe may state, as a Markdown file may (`parseRecipeMarkdown`). */
+const MAX_SERVINGS = 1_000_000;
+
 function reviewed<T>(f: { value: T; confidence: 'high' | 'low'; raw: string | null }): Reviewed<T> {
   return { value: f.value, flagged: f.confidence === 'low', raw: f.raw };
 }
@@ -226,6 +229,21 @@ export function ImportReview({
 
   const [title, setTitle] = useState(() => reviewed(draft.title));
   const [servings, setServings] = useState(() => reviewed(draft.servings));
+  // A page that gave no yield starts empty and must be answered (#45): a 1 saved by accident
+  // scales every amount by four when the meal is planned for four.
+  const [servingsText, setServingsText] = useState(() =>
+    // No yield at all, or a guessed 1 read out of "1 loaf" or "Makes a dozen": a count of
+    // things, not of people.
+    draft.servings.confidence === 'low' &&
+    (draft.servings.raw === null || draft.servings.value === 1)
+      ? ''
+      : String(draft.servings.value),
+  );
+  const typed = servingsText.trim();
+  // A whole number up to what a Markdown file may state.
+  const servingsCount =
+    /^\d{1,7}$/.test(typed) && Number(typed) <= MAX_SERVINGS ? Number(typed) : 0;
+  const servingsMissing = servingsCount < 1;
   // The high end when the source gave a range ("Serves 4-6"), as the box holds it (D53).
   const [servingsHighText, setServingsHighText] = useState(() =>
     draft.servingsHigh == null ? '' : String(draft.servingsHigh),
@@ -291,17 +309,21 @@ export function ImportReview({
           .filter((step) => step !== '');
 
   const canSave =
-    title.value.trim() !== '' && typedSourceUrl !== 'invalid' && !create.isPending && !keeping;
+    title.value.trim() !== '' &&
+    !servingsMissing &&
+    typedSourceUrl !== 'invalid' &&
+    !create.isPending &&
+    !keeping;
 
   const servingsHighIgnored =
-    servingsHighText.trim() !== '' && servingsHighFrom(servingsHighText, servings.value) === null;
+    servingsHighText.trim() !== '' && servingsHighFrom(servingsHighText, servingsCount) === null;
 
   async function handleSave() {
     if (!canSave) return;
     const saved = await create.mutateAsync({
       title: title.value.trim(),
-      servings: servings.value,
-      servingsHigh: servingsHighFrom(servingsHighText, servings.value),
+      servings: servingsCount,
+      servingsHigh: servingsHighFrom(servingsHighText, servingsCount),
       mealTypes: mealTypes.value,
       tags,
       ingredientLines,
@@ -375,27 +397,23 @@ export function ImportReview({
             <input
               type="number"
               min={1}
-              className={servings.flagged ? styles.inputFlagged : styles.input}
+              inputMode="numeric"
+              required
+              className={servings.flagged || servingsMissing ? styles.inputFlagged : styles.input}
               aria-describedby={describedBy('servings-flag', servings.flagged)}
-              value={servings.value}
-              onChange={(e) =>
-                setServings({
-                  ...servings,
-                  // An empty or unreadable box falls back to 1 rather than to NaN, which would
-                  // reach `recipe.create` and be refused after the cook had left the screen.
-                  value: Number.isFinite(e.target.valueAsNumber)
-                    ? Math.max(1, Math.trunc(e.target.valueAsNumber))
-                    : 1,
-                  flagged: false,
-                })
-              }
+              aria-invalid={servingsMissing}
+              value={servingsText}
+              onChange={(e) => {
+                setServingsText(e.target.value);
+                setServings({ ...servings, flagged: false });
+              }}
             />
           </label>
           <label className={styles.field}>
             <span className={styles.label}>Up to (optional)</span>
             <input
               type="number"
-              min={servings.value + 1}
+              min={Math.max(1, servingsCount) + 1}
               inputMode="numeric"
               className={styles.input}
               value={servingsHighText}
@@ -405,12 +423,12 @@ export function ImportReview({
           </label>
         </div>
         <p id="servings-high-hint" className={styles.hint} aria-live="polite">
-          {servingsHighIgnored && <ServingsHighHint servings={servings.value} />}
+          {servingsHighIgnored && <ServingsHighHint servings={servingsCount} />}
         </p>
         {servings.flagged && (
           <Flag id="servings-flag">
             {servings.raw === null
-              ? `The ${noun} did not say how many this serves.`
+              ? `The ${noun} did not say how many this serves. How many does it serve?`
               : kind === 'url'
                 ? `The page said “${servings.raw}”, which is a yield rather than a serving count.`
                 : `Read out of “${servings.raw}”.`}
@@ -621,8 +639,19 @@ export function ImportReview({
           </p>
         )}
 
+        {servingsMissing && (
+          <p id="servings-needed" className={styles.hint} role="status">
+            Say how many this serves to save it.
+          </p>
+        )}
         <div className={styles.actions}>
-          <button type="button" className={styles.primary} onClick={handleSave} disabled={!canSave}>
+          <button
+            type="button"
+            className={styles.primary}
+            onClick={handleSave}
+            disabled={!canSave}
+            aria-describedby={servingsMissing ? 'servings-needed' : undefined}
+          >
             {keeping ? 'Keeping the pages…' : create.isPending ? 'Saving…' : 'Save recipe'}
           </button>
           <button type="button" className={styles.secondary} onClick={onCancel}>
