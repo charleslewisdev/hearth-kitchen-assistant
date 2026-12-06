@@ -1,5 +1,5 @@
 {
-  "id": "bf07cffd-0121-42a8-bff4-bfdf4d39bc15",
+  "id": "826f2e8f-df6f-4de0-b713-216146cfa278",
   "prevId": "20f50df3-3389-4a83-852e-83fd4b5b9f6b",
   "version": "7",
   "dialect": "postgresql",
@@ -640,11 +640,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "departments_refiled_at": {
-          "name": "departments_refiled_at",
-          "type": "timestamp",
+        "departments_refile_pending": {
+          "name": "departments_refile_pending",
+          "type": "boolean",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {},

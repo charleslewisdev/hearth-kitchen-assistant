@@ -2,17 +2,34 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
 import { createHousehold, liftHouseholdCap } from '../../test/factories';
-import { food } from '../db/schema';
+import { food, householdSettings, shoppingListItem } from '../db/schema';
 import { withHousehold } from './tenant';
 import { listFoods, setFoodDepartment } from './foods';
-import { addManualItem, getActiveList } from './shopping';
+import { addManualItem, getActiveList, setChecked, updateItem } from './shopping';
 import { backfillFoodDepartments } from './food-departments';
 
-// Foods as the older lookup left them: under Other.
-async function unfiledFood(householdId: string, name: string, normalizedName: string) {
+// A household as migration 0024 finds it: existing before the fix, so marked for the pass.
+async function markPending(householdId: string) {
   await withHousehold(householdId, (tx) =>
-    tx.insert(food).values({ householdId, name, normalizedName, department: null }),
+    tx
+      .insert(householdSettings)
+      .values({ householdId, departmentsRefilePending: true })
+      .onConflictDoUpdate({
+        target: householdSettings.householdId,
+        set: { departmentsRefilePending: true },
+      }),
   );
+}
+
+// A food, and its list lines, as the older lookup left them: under Other.
+async function unfileAll(householdId: string) {
+  await withHousehold(householdId, async (tx) => {
+    await tx.update(food).set({ department: null }).where(eq(food.householdId, householdId));
+    await tx
+      .update(shoppingListItem)
+      .set({ department: null })
+      .where(eq(shoppingListItem.householdId, householdId));
+  });
 }
 
 describe('backfillFoodDepartments (#60)', () => {
@@ -20,40 +37,53 @@ describe('backfillFoodDepartments (#60)', () => {
     await resetDb();
   });
 
-  it('files foods the lookup can now place, with their unchecked list lines, once', async () => {
+  it('files foods the lookup can now place, with their open list lines, once', async () => {
     const a = await createHousehold();
-    await unfiledFood(a, 'sharp cheddar, store brand block', 'sharp cheddar, store brand block');
-    await unfiledFood(a, 'mystery spice blend', 'mystery spice blend');
-    const line = await addManualItem(a, 'sharp cheddar, store brand block');
-    await withHousehold(a, (tx) => tx.update(food).set({ department: null }));
+    const open = await addManualItem(a, 'sharp cheddar, store brand block');
+    const bought = await addManualItem(a, 'sharp cheddar');
+    const own = await addManualItem(a, '1 lb sharp cheddar');
+    await addManualItem(a, 'mystery spice blend');
+    await unfileAll(a);
+    await setChecked(a, bought.id, true);
+    await updateItem(a, own.id, { department: 'Frozen' });
+    await markPending(a);
 
-    // The comma food, and the plain cheddar the typed staple made.
-    expect(await backfillFoodDepartments()).toBe(2);
+    expect(await backfillFoodDepartments()).toBe(1);
     const foods = await listFoods(a);
-    expect(foods.filter((f) => f.name.startsWith('sharp')).map((f) => f.department)).toEqual([
-      'Dairy',
-      'Dairy',
-    ]);
+    expect(foods.find((f) => f.name === 'sharp cheddar')?.department).toBe('Dairy');
     expect(foods.find((f) => f.name.startsWith('mystery'))?.department).toBeNull();
-    expect((await getActiveList(a)).items.find((i) => i.id === line.id)?.department).toBe('Dairy');
+    const items = (await getActiveList(a)).items;
+    expect(items.find((i) => i.id === open.id)?.department).toBe('Dairy');
+    // A bought line, and one the cook filed on the list, are left as they are.
+    expect(items.find((i) => i.id === bought.id)?.department).toBeNull();
+    expect(items.find((i) => i.id === own.id)?.department).toBe('Frozen');
 
-    // A food the cook files under Other afterwards stays there: the pass runs once.
-    const cheddar = foods.find((f) => f.name.startsWith('sharp'))!;
+    // Filed under Other afterwards: stays there, since the pass has run.
+    const cheddar = foods.find((f) => f.name === 'sharp cheddar')!;
     await setFoodDepartment(a, cheddar.id, null);
     expect(await backfillFoodDepartments()).toBe(0);
     expect((await listFoods(a)).find((f) => f.id === cheddar.id)?.department).toBeNull();
   });
 
-  it('runs for each household on its own', async () => {
+  it('never touches a household made after the fix', async () => {
+    const a = await createHousehold();
+    await addManualItem(a, 'sharp cheddar');
+    await unfileAll(a);
+    expect(await backfillFoodDepartments()).toBe(0);
+    expect((await listFoods(a))[0]?.department).toBeNull();
+  });
+
+  it('runs for each marked household on its own', async () => {
     await liftHouseholdCap();
     const a = await createHousehold();
     const b = await createHousehold();
-    await unfiledFood(a, 'butter, or oil', 'butter, or oil');
-    await unfiledFood(b, 'yogurt, strawberry', 'yogurt, strawberry');
-    expect(await backfillFoodDepartments()).toBe(2);
-    const [bFood] = await withHousehold(b, (tx) =>
-      tx.select().from(food).where(eq(food.householdId, b)),
-    );
-    expect(bFood?.department).toBe('Dairy');
+    await addManualItem(a, 'butter');
+    await addManualItem(b, 'yogurt');
+    await unfileAll(a);
+    await unfileAll(b);
+    await markPending(b);
+    expect(await backfillFoodDepartments()).toBe(1);
+    expect((await listFoods(a))[0]?.department).toBeNull();
+    expect((await listFoods(b))[0]?.department).toBe('Dairy');
   });
 });

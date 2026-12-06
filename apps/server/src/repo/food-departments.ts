@@ -10,9 +10,12 @@ import { withHousehold } from './tenant';
  * comma and package words (#60): "sharp cheddar, store brand block" was Other and is Dairy. Their
  * unchecked list lines move with them, since a line keeps its own copy of the department.
  *
- * Once per household, at start: the pass is recorded in `household_settings`, so a food the cook
- * files under Other afterwards is never moved again. Only foods with no department are touched,
- * and only when the lookup now finds one. D38: a count, never a name.
+ * Once, at start, for the households migration 0024 marked (those that existed before the fix);
+ * the mark is cleared after, so a food filed under Other afterwards is never moved again, and a
+ * household made later starts with the fixed lookup and is never touched. A food someone had set
+ * to Other by hand before the fix is moved too, since nothing records that choice; the owner
+ * accepted that (2026-12-06). Only foods with no department are touched, and only when the
+ * lookup now finds one. D38: a count, never a name.
  */
 export async function backfillFoodDepartments(): Promise<number> {
   const households = await db.select({ id: organization.id }).from(organization);
@@ -20,10 +23,10 @@ export async function backfillFoodDepartments(): Promise<number> {
   for (const household of households) {
     filed += await withHousehold(household.id, async (tx) => {
       const [settings] = await tx
-        .select({ at: householdSettings.departmentsRefiledAt })
+        .select({ pending: householdSettings.departmentsRefilePending })
         .from(householdSettings)
         .where(eq(householdSettings.householdId, household.id));
-      if (settings?.at != null) return 0;
+      if (!settings?.pending) return 0;
 
       const unfiled = await tx
         .select({ id: food.id, name: food.name })
@@ -36,7 +39,9 @@ export async function backfillFoodDepartments(): Promise<number> {
         await tx
           .update(food)
           .set({ department })
-          .where(and(eq(food.id, row.id), isNull(food.department)));
+          .where(
+            and(eq(food.householdId, household.id), eq(food.id, row.id), isNull(food.department)),
+          );
         await tx
           .update(shoppingListItem)
           .set({ department })
@@ -51,12 +56,9 @@ export async function backfillFoodDepartments(): Promise<number> {
         count += 1;
       }
       await tx
-        .insert(householdSettings)
-        .values({ householdId: household.id, departmentsRefiledAt: new Date() })
-        .onConflictDoUpdate({
-          target: householdSettings.householdId,
-          set: { departmentsRefiledAt: new Date() },
-        });
+        .update(householdSettings)
+        .set({ departmentsRefilePending: false })
+        .where(eq(householdSettings.householdId, household.id));
       return count;
     });
   }
