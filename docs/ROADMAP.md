@@ -2,7 +2,7 @@
 
 > **The long-range map: phases, their exit criteria, and where each one stands.** Open work is tracked in [GitHub issues](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues), not here. Each phase becomes its own spec → plan → build cycle when we reach it.
 
-_Last updated: 2026-12-05 (first real week planned and shopped in Hearth; two new specs)_
+_Last updated: 2026-12-05 (first real week planned and shopped in Hearth; plan-to-list and frugal specs)_
 
 ## How to read this
 
