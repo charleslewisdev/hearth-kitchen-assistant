@@ -3,6 +3,7 @@ import { TRPCError } from '@trpc/server';
 import { MAX_LIST_AMOUNT_LENGTH, parseListAmount } from '@hearth/shared';
 import { router, protectedProcedure } from '../trpc';
 import * as shopping from '../../repo/shopping';
+import { setNeedNext } from '../../repo/foods';
 
 export const shoppingRouter = router({
   get: protectedProcedure.query(({ ctx }) => shopping.getActiveList(ctx.householdId)),
@@ -57,5 +58,20 @@ export const shoppingRouter = router({
   removeItem: protectedProcedure
     .input(z.object({ itemId: z.string().uuid() }))
     .mutation(({ ctx, input }) => shopping.removeItem(ctx.householdId, input.itemId)),
+  // "Need it this time": an always-have food onto the current list (D65).
+  addFood: protectedProcedure
+    .input(z.object({ foodId: z.string().uuid() }))
+    .mutation(({ ctx, input }) => shopping.addFoodToList(ctx.householdId, input.foodId)),
+  // "We always have this" from a line's menu: mark the food and take its open lines off (D65).
+  markAlwaysHave: protectedProcedure
+    .input(z.object({ foodId: z.string().uuid(), itemId: z.string().uuid() }))
+    .mutation(({ ctx, input }) =>
+      shopping.markAlwaysHave(ctx.householdId, input.foodId, input.itemId),
+    ),
+  // Running low (D65), here rather than on the food router so a tap made offline in the store is
+  // queued with the list's other changes.
+  setRunningLow: protectedProcedure
+    .input(z.object({ foodId: z.string().uuid(), runningLow: z.boolean() }))
+    .mutation(({ ctx, input }) => setNeedNext(ctx.householdId, input.foodId, input.runningLow)),
   clearChecked: protectedProcedure.mutation(({ ctx }) => shopping.clearChecked(ctx.householdId)),
 });

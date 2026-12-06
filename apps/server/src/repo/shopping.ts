@@ -1,4 +1,4 @@
-import { and, eq, ne, inArray, isNull, isNotNull, asc, sql } from 'drizzle-orm';
+import { and, eq, ne, inArray, isNull, isNotNull, asc, or, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import {
   scale,
@@ -46,9 +46,20 @@ export interface ShoppingItem {
   position: number;
 }
 
+// A food named beside the list rather than on it (D65).
+export interface ListFood {
+  foodId: string;
+  name: string;
+  department: string | null;
+}
+
 export interface ActiveList {
   list: ShoppingList;
   items: ShoppingItem[];
+  // Foods the household always has that are not waiting on the list: "Assumed on hand".
+  onHand: ListFood[];
+  // Foods marked Running low, which the next Build shopping list adds.
+  runningLow: ListFood[];
 }
 
 // Patch shape for `updateItem` — only these scalar fields are editable. Quantity
@@ -115,7 +126,30 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       asc(shoppingListItem.name),
     );
 
-  return { list, items: rows.map(toItem) };
+  const items = rows.map(toItem);
+  const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
+  const marked = await tx
+    .select({
+      foodId: food.id,
+      name: food.name,
+      department: food.department,
+      alwaysHave: food.alwaysHave,
+      needNext: food.needNext,
+    })
+    .from(food)
+    .where(and(eq(food.householdId, householdId), or(food.alwaysHave, food.needNext)))
+    .orderBy(asc(food.normalizedName), asc(food.id));
+  const plain = ({ foodId, name, department }: (typeof marked)[number]): ListFood => ({
+    foodId,
+    name,
+    department,
+  });
+  return {
+    list,
+    items,
+    onHand: marked.filter((f) => f.alwaysHave && !waiting.has(f.foodId)).map(plain),
+    runningLow: marked.filter((f) => f.needNext).map(plain),
+  };
 }
 
 // The next `position` value for a new item in a list: (current max) + 1, or 0 for
@@ -213,6 +247,7 @@ async function recipeCandidates(
       linkedRecipeId: recipeIngredient.linkedRecipeId,
       foodName: food.name,
       department: food.department,
+      alwaysHave: food.alwaysHave,
     })
     .from(recipeIngredient)
     .leftJoin(food, eq(recipeIngredient.foodId, food.id))
@@ -252,6 +287,8 @@ async function recipeCandidates(
     // Water is in the recipe and never on the list (`isNeverBought`). An ingredient with no
     // Food is judged by the food its line parses to.
     if (isNeverBought(ing.foodName ?? parseIngredientLine(ing.rawText).foodName)) continue;
+    // The household always has it (D65): it shows under "Assumed on hand" instead.
+    if (ing.alwaysHave) continue;
 
     candidates.push({
       foodId: ing.foodId,
@@ -413,9 +450,16 @@ export async function subtractFromListTx(
     const have = Number(row.quantity);
     const take = Math.min(have, left * toRow);
     const rest = Math.round((have - take) * 1000) / 1000;
-    const where = and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.id, row.id));
+    const where = and(
+      eq(shoppingListItem.householdId, householdId),
+      eq(shoppingListItem.id, row.id),
+    );
     if (rest <= 0) await tx.delete(shoppingListItem).where(where);
-    else await tx.update(shoppingListItem).set({ quantity: String(rest) }).where(where);
+    else
+      await tx
+        .update(shoppingListItem)
+        .set({ quantity: String(rest) })
+        .where(where);
     left -= take / toRow;
   }
 }
@@ -499,6 +543,128 @@ async function addToAmount(
     )
     .returning({ id: shoppingListItem.id });
   return updated.length > 0;
+}
+
+// Whether the active list already holds an unchecked line for the food.
+async function waitingOnList(tx: Tx, householdId: string, listId: string, foodId: string) {
+  const [row] = await tx
+    .select({ id: shoppingListItem.id })
+    .from(shoppingListItem)
+    .where(
+      and(
+        eq(shoppingListItem.householdId, householdId),
+        eq(shoppingListItem.listId, listId),
+        eq(shoppingListItem.foodId, foodId),
+        eq(shoppingListItem.checked, false),
+      ),
+    )
+    .limit(1);
+  return row !== undefined;
+}
+
+// Put a food on the list as its own line with no amount, unless an unchecked line for it is
+// there already. Returns whether it added one.
+async function addFoodLineTx(
+  tx: Tx,
+  householdId: string,
+  row: { id: string; name: string; department: string | null },
+): Promise<boolean> {
+  const list = await getOrCreateList(tx, householdId);
+  if (await waitingOnList(tx, householdId, list.id, row.id)) return false;
+  await tx.insert(shoppingListItem).values({
+    householdId,
+    listId: list.id,
+    foodId: row.id,
+    name: row.name,
+    quantity: null,
+    unit: null,
+    note: null,
+    department: row.department,
+    checked: false,
+    source: 'manual',
+    sourceRecipeId: null,
+    position: await nextPosition(tx, list.id),
+  });
+  return true;
+}
+
+async function ownFoodRow(tx: Tx, householdId: string, foodId: string) {
+  const [row] = await tx
+    .select({ id: food.id, name: food.name, department: food.department })
+    .from(food)
+    .where(and(eq(food.householdId, householdId), eq(food.id, foodId)));
+  if (!row) throw new TRPCError({ code: 'NOT_FOUND', message: 'Food not found' });
+  return row;
+}
+
+// "Need it this time" (D65): an always-have food goes on the current list now, as a line with no
+// amount. Adding one already waiting on the list changes nothing.
+export async function addFoodToList(householdId: string, foodId: string): Promise<ActiveList> {
+  return withHousehold(householdId, async (tx) => {
+    await addFoodLineTx(tx, householdId, await ownFoodRow(tx, householdId, foodId));
+    return loadActiveList(tx, householdId);
+  });
+}
+
+// "We always have this", from a list line's menu (D65): mark the food and take the line tapped off
+// the list, with every other unchecked line a recipe put there for it, which is what the cook would
+// otherwise do by hand. Lines typed by hand elsewhere on the list, and bought lines, stay.
+export async function markAlwaysHave(
+  householdId: string,
+  foodId: string,
+  itemId: string,
+): Promise<ActiveList> {
+  return withHousehold(householdId, async (tx) => {
+    await ownFoodRow(tx, householdId, foodId);
+    await tx
+      .update(food)
+      .set({ alwaysHave: true })
+      .where(and(eq(food.householdId, householdId), eq(food.id, foodId)));
+    await tx
+      .delete(shoppingListItem)
+      .where(
+        and(
+          eq(shoppingListItem.householdId, householdId),
+          eq(shoppingListItem.foodId, foodId),
+          eq(shoppingListItem.checked, false),
+          or(eq(shoppingListItem.source, 'recipe'), eq(shoppingListItem.id, itemId)),
+        ),
+      );
+    return loadActiveList(tx, householdId);
+  });
+}
+
+// The Running low step of Build shopping list (D65), on the build's transaction: each marked food
+// goes on the list once, unless it is waiting there already, and its mark clears either way. The
+// rows lock, so two builds at once add each food once. Returns how many lines it added.
+export async function addRunningLowTx(tx: Tx, householdId: string): Promise<number> {
+  const marked = await tx
+    .select({ id: food.id, name: food.name, department: food.department })
+    .from(food)
+    .where(and(eq(food.householdId, householdId), eq(food.needNext, true)))
+    .orderBy(asc(food.normalizedName), asc(food.id))
+    // Not FOR UPDATE: a list line this same build inserted holds KEY SHARE on its food through the
+    // foreign key, and two builds each holding one would deadlock waiting on the other.
+    .for('no key update');
+  let added = 0;
+  for (const row of marked) {
+    if (await addFoodLineTx(tx, householdId, row)) added++;
+  }
+  if (marked.length > 0) {
+    await tx
+      .update(food)
+      .set({ needNext: false })
+      .where(
+        and(
+          eq(food.householdId, householdId),
+          inArray(
+            food.id,
+            marked.map((m) => m.id),
+          ),
+        ),
+      );
+  }
+  return added;
 }
 
 // Add a single hand-typed staple to the active list. The line is parsed for a

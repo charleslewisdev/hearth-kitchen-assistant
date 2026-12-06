@@ -39,6 +39,10 @@ export const food = pgTable(
     name: text('name').notNull(),
     normalizedName: text('normalized_name').notNull(),
     department: text('department'),
+    // The household keeps it in stock (D65): Build shopping list leaves it off.
+    alwaysHave: boolean('always_have').notNull().default(false),
+    // Running low: the next Build shopping list adds it once and clears this.
+    needNext: boolean('need_next').notNull().default(false),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
   (t) => ({
@@ -293,6 +297,8 @@ export const householdSettings = pgTable(
       .references(() => organization.id, { onDelete: 'cascade' }),
     // 0 is Sunday, as Date.getUTCDay() numbers days.
     weekStart: smallint('week_start').notNull().default(0),
+    // When the starter set of always-have foods was offered, accepted or not; null until then.
+    starterStaplesOfferedAt: timestamp('starter_staples_offered_at'),
   },
   (t) => ({
     weekStartRange: check(

@@ -129,7 +129,7 @@ describe('plan repository: build shopping list', () => {
     await addEntry(a, { date: '2026-09-21', meal: 'dinner', recipeId: soup.id, servings: 4 });
     await addEntry(a, { date: '2026-09-22', meal: 'dinner', recipeId: pilaf.id, servings: 2 });
 
-    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 2 });
+    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 2, runningLow: 0 });
 
     const { items } = await getActiveList(a);
     // Soup at 4 of 2 servings gives 2 cups; pilaf at 2 of 4 gives 1. One merged row.
@@ -151,11 +151,11 @@ describe('plan repository: build shopping list', () => {
     });
     await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 1 });
     await buildListForWeek(a, '2026-09-20');
-    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 0 });
+    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 0, runningLow: 0 });
     expect((await getActiveList(a)).items.find((i) => i.name === 'rice')?.quantity).toBe(1);
 
     await addEntry(a, { date: '2026-09-24', meal: 'lunch', recipeId: soup.id, servings: 2 });
-    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 1 });
+    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 1, runningLow: 0 });
     expect((await getActiveList(a)).items.find((i) => i.name === 'rice')?.quantity).toBe(3);
   });
 
@@ -171,7 +171,7 @@ describe('plan repository: build shopping list', () => {
 
     const moved = await updateEntry(a, e.id, { date: '2026-09-25', meal: 'lunch' });
     expect(moved).toMatchObject({ date: '2026-09-25', meal: 'lunch', onList: true });
-    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 0 });
+    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 0, runningLow: 0 });
     expect((await getActiveList(a)).items.find((i) => i.name === 'rice')?.quantity).toBe(1);
   });
 
@@ -184,12 +184,12 @@ describe('plan repository: build shopping list', () => {
       recipeId: soup.id,
       servings: 1,
     });
-    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 0 });
+    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 0, runningLow: 0 });
     expect((await getActiveList(a)).items).toHaveLength(0);
 
     // Moving it into the week makes it eligible.
     await updateEntry(a, next.id, { date: WED });
-    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 1 });
+    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 1, runningLow: 0 });
   });
 
   it("does not build another household's entries", async () => {
@@ -198,7 +198,7 @@ describe('plan repository: build shopping list', () => {
     const b = await createHousehold();
     const theirs = await createRecipe(b, { title: 'Theirs', ingredientLines: ['1 cup rice'] });
     await addEntry(b, { date: WED, meal: 'dinner', recipeId: theirs.id, servings: 1 });
-    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 0 });
+    expect(await buildListForWeek(a, '2026-09-20')).toEqual({ added: 0, runningLow: 0 });
     expect((await getWeek(b, WED)).entries[0]!.onList).toBe(false);
   });
 });
@@ -273,8 +273,17 @@ describe('plan repository: servings changed after the build (#12)', () => {
       servings: 2,
       ingredientLines: ['4 tbsp flour'],
     });
-    const cups = await createRecipe(a, { title: 'Bread', servings: 1, ingredientLines: ['1 cup flour'] });
-    const entry = await addEntry(a, { date: WED, meal: 'dinner', recipeId: spoons.id, servings: 2 });
+    const cups = await createRecipe(a, {
+      title: 'Bread',
+      servings: 1,
+      ingredientLines: ['1 cup flour'],
+    });
+    const entry = await addEntry(a, {
+      date: WED,
+      meal: 'dinner',
+      recipeId: spoons.id,
+      servings: 2,
+    });
     await addEntry(a, { date: WED, meal: 'lunch', recipeId: cups.id, servings: 1 });
     await buildListForWeek(a, '2026-09-20');
     // 4 tbsp + 1 cup, kept in cups (D58).
@@ -293,7 +302,11 @@ describe('plan repository: servings changed after the build (#12)', () => {
 
   it('removes an item whose amount reaches zero', async () => {
     const a = await createHousehold();
-    const soup = await createRecipe(a, { title: 'Soup', servings: 2, ingredientLines: ['1 cup rice'] });
+    const soup = await createRecipe(a, {
+      title: 'Soup',
+      servings: 2,
+      ingredientLines: ['1 cup rice'],
+    });
     const entry = await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 2 });
     await buildListForWeek(a, '2026-09-20');
     // Hand-edit the rice down, so taking 0.5 cup off empties it.

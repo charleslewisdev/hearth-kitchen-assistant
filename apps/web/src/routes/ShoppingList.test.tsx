@@ -9,6 +9,7 @@ import { trpc } from '../lib/trpc';
 vi.mock('../lib/trpc', () => ({
   trpc: {
     useUtils: vi.fn(),
+    food: { setAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn() })) } },
     shoppingList: {
       get: { useQuery: vi.fn() },
       addItem: { useMutation: vi.fn() },
@@ -16,6 +17,9 @@ vi.mock('../lib/trpc', () => ({
       removeItem: { useMutation: vi.fn() },
       setAmount: { useMutation: vi.fn() },
       clearChecked: { useMutation: vi.fn() },
+      addFood: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      markAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      setRunningLow: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
   },
 }));
@@ -450,5 +454,107 @@ describe('an amount edit shows at once, and says when another phone got there fi
     act(() => options().onError(new TypeError('Failed to fetch'), input, context));
 
     expect(screen.getByRole('alert')).toHaveTextContent('may not have been saved');
+  });
+});
+
+describe('things you always have, and Running low (D65)', () => {
+  const salt = { foodId: 'f-salt', name: 'salt', department: 'Pantry' };
+
+  function mockMarks(items: unknown[], onHand: unknown[], runningLow: unknown[] = []) {
+    useGetQuery.mockReturnValue({
+      data: { list: { id: 'l1' }, items, onHand, runningLow },
+      isLoading: false,
+      isError: false,
+    });
+  }
+
+  it('folds always-have foods away and adds one with "Need it this time"', () => {
+    const addFood = vi.fn();
+    (trpc.shoppingList.addFood.useMutation as unknown as Mock).mockReturnValue({
+      mutate: addFood,
+      isPending: false,
+    });
+    mockMarks([makeItem()], [salt]);
+    renderList();
+    const fold = screen.getByText('Assumed on hand (1)').closest('details')!;
+    expect(fold).not.toHaveAttribute('open');
+    fireEvent.click(within(fold).getByRole('button', { name: 'Need salt this time' }));
+    expect(addFood).toHaveBeenCalledWith({ foodId: 'f-salt' });
+  });
+
+  it('offers the line menu only on lines with a food, and marks it as always have', () => {
+    const mark = vi.fn();
+    (trpc.shoppingList.markAlwaysHave.useMutation as unknown as Mock).mockReturnValue({
+      mutate: mark,
+      isPending: false,
+    });
+    mockMarks([makeItem(), makeItem({ id: 'i2', foodId: 'f-rice', name: 'rice' })], []);
+    renderList();
+    expect(screen.queryByRole('button', { name: 'More for Milk' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More for rice' }));
+    // Still to buy, so Running low has nothing to add: it is offered on bought lines only.
+    expect(screen.queryByRole('button', { name: /Running low/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'We always have this' }));
+    expect(mark).toHaveBeenCalledWith({ foodId: 'f-rice', itemId: 'i2' });
+    expect(screen.getByRole('status')).toHaveTextContent('rice is assumed on hand now');
+  });
+
+  it('undoes "We always have this": unmarks the food and puts the line back with its amount', () => {
+    const unmark = vi.fn();
+    (trpc.food.setAlwaysHave.useMutation as unknown as Mock).mockReturnValue({ mutate: unmark });
+    mockMarks(
+      [
+        makeItem({
+          id: 'i2',
+          foodId: 'f-rice',
+          name: 'rice',
+          quantity: 2,
+          unit: 'cup',
+          source: 'recipe',
+        }),
+      ],
+      [],
+    );
+    renderList();
+    fireEvent.click(screen.getByRole('button', { name: 'More for rice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'We always have this' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(unmark).toHaveBeenCalledWith({ id: 'f-rice', alwaysHave: false });
+    expect(addItemMutate).toHaveBeenCalledWith({ text: '2 cups rice' });
+  });
+
+  it('marks a bought line as running low', () => {
+    const low = vi.fn();
+    (trpc.shoppingList.setRunningLow.useMutation as unknown as Mock).mockReturnValue({
+      mutate: low,
+    });
+    mockMarks([makeItem({ id: 'i2', foodId: 'f-rice', name: 'rice', checked: true })], []);
+    renderList();
+    fireEvent.click(screen.getByRole('button', { name: 'More for rice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Running low' }));
+    expect(low).toHaveBeenCalledWith({ foodId: 'f-rice', runningLow: true });
+  });
+
+  it('names what the next build adds for running low, and takes one off with a tap', () => {
+    const low = vi.fn();
+    (trpc.shoppingList.setRunningLow.useMutation as unknown as Mock).mockReturnValue({
+      mutate: low,
+    });
+    mockMarks([makeItem()], [], [salt]);
+    renderList();
+    expect(screen.getByText(/next Build shopping list adds these/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /salt, running low/ }));
+    expect(low).toHaveBeenCalledWith({ foodId: 'f-salt', runningLow: false });
+  });
+
+  it('reads a list kept from before these marks existed', () => {
+    useGetQuery.mockReturnValue({
+      data: { list: { id: 'l1' }, items: [makeItem()] },
+      isLoading: false,
+      isError: false,
+    });
+    renderList();
+    expect(screen.getByText('Milk')).toBeInTheDocument();
   });
 });

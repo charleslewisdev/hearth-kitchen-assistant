@@ -30,7 +30,11 @@ vi.mock('../lib/trpc', () => ({
       delete: { useMutation: vi.fn() },
       setRating: { useMutation: vi.fn(() => ({ mutate: vi.fn() })) },
     },
-    shoppingList: { addRecipe: { useMutation: vi.fn() } },
+    shoppingList: {
+      addRecipe: { useMutation: vi.fn() },
+      get: { useQuery: vi.fn(() => ({ data: { runningLow: [] } })) },
+      setRunningLow: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+    },
     tag: { all: { useQuery: vi.fn(() => ({ data: [] })) } },
   },
 }));
@@ -506,5 +510,40 @@ describe('reading amounts in grams', () => {
     withGrams();
     renderView();
     expect(screen.getByRole('radio', { name: 'Metric' })).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+describe('Running low from the recipe screen (D65)', () => {
+  function openFold() {
+    const fold = screen.getByText('Running low on any of these?').closest('details')!;
+    fold.open = true;
+    fireEvent(fold, new Event('toggle'));
+    return fold;
+  }
+
+  it('marks a food, and unmarks one already marked', () => {
+    const mutate = vi.fn();
+    (trpc.shoppingList.setRunningLow.useMutation as unknown as Mock).mockReturnValue({
+      mutate,
+      isPending: false,
+    });
+    (trpc.shoppingList.get.useQuery as unknown as Mock).mockReturnValue({
+      data: { runningLow: [{ foodId: 'f2', name: 'salt', department: null }] },
+    });
+    renderView();
+    const fold = openFold();
+    fireEvent.click(within(fold).getByRole('button', { name: 'flour' }));
+    expect(mutate).toHaveBeenCalledWith({ foodId: 'f1', runningLow: true });
+    const salt = within(fold).getByRole('button', { name: 'salt' });
+    expect(salt).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(salt);
+    expect(mutate).toHaveBeenCalledWith({ foodId: 'f2', runningLow: false });
+  });
+
+  it('holds the chips until the list says what is marked', () => {
+    (trpc.shoppingList.get.useQuery as unknown as Mock).mockReturnValue({ data: undefined });
+    renderView();
+    const fold = openFold();
+    expect(within(fold).getByRole('button', { name: 'flour' })).toBeDisabled();
   });
 });

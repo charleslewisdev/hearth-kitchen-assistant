@@ -47,3 +47,27 @@ export function quantityToBuy(quantity: number | null, quantityHigh: number | nu
   if (quantity === null) return null;
   return quantityHigh ?? quantity;
 }
+
+/**
+ * Foods most kitchens keep without thinking (D65), offered as "always have" at a household's first
+ * Build shopping list and never marked without the cook saying yes. Normalized names: a household
+ * food matches when its own normalized name is one of these.
+ */
+export const STARTER_STAPLES: readonly string[] = [
+  'salt',
+  'kosher salt',
+  'sea salt',
+  'fine sea salt',
+  'table salt',
+  'salt and pepper',
+  'pepper',
+  'black pepper',
+  'ground black pepper',
+  'ground pepper',
+  'cooking oil',
+  'vegetable oil',
+  'canola oil',
+  'olive oil',
+  'extra virgin olive oil',
+  'extra-virgin olive oil',
+];
