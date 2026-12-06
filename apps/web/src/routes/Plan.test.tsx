@@ -272,6 +272,12 @@ describe('Plan', () => {
     );
   });
 
+  it('warns on a planned meal that names a household allergen (D66)', () => {
+    mockWeek([entry({ allergens: [{ label: 'Shellfish', level: 'avoid', words: ['shrimp'] }] })]);
+    renderPlan();
+    expect(screen.getByText('Contains shellfish')).toBeInTheDocument();
+  });
+
   it('disables build when everything is on the list', () => {
     mockWeek([entry({ onList: true })]);
     useToBuild.mockReturnValue({ data: { toAdd: 0, skipped: 0 } });

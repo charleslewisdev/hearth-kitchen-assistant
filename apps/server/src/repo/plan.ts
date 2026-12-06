@@ -3,6 +3,8 @@ import { TRPCError } from '@trpc/server';
 import { addDays, DAYS_PER_WEEK, weekStartFor } from '@hearth/shared';
 import { householdSettings, mealPlanEntry, recipe, type mealType } from '../db/schema';
 import { withHousehold, type Tx } from './tenant';
+import { recipesAllergensTx } from './allergens';
+import type { AllergenHit } from '@hearth/shared';
 
 // A plan entry's meal slot: the `meal_type` enum, narrower than a recipe's types.
 type MealType = (typeof mealType.enumValues)[number];
@@ -26,6 +28,8 @@ export interface PlanEntry {
   // The servings the shopping list holds amounts for; null until Build shopping list adds it.
   listServings: number | null;
   recipe: { id: string; slug: string; title: string; servings: number };
+  // The household allergens found in the recipe, linked recipes followed (D66); a warning.
+  allergens: AllergenHit[];
 }
 
 export interface PlanWeek {
@@ -89,6 +93,11 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
     )
     .orderBy(asc(mealPlanEntry.planDate), asc(mealPlanEntry.createdAt), asc(mealPlanEntry.id));
 
+  const allergens = await recipesAllergensTx(
+    tx,
+    householdId,
+    rows.map((r) => r.recipeId),
+  );
   return rows.map(
     (r): PlanEntry => ({
       id: r.id,
@@ -98,6 +107,7 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
       onList: r.addedToListAt !== null,
       listServings: r.listServings,
       recipe: { id: r.recipeId, slug: r.slug, title: r.title, servings: r.recipeServings },
+      allergens: allergens.get(r.recipeId) ?? [],
     }),
   );
 }

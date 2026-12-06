@@ -4,6 +4,7 @@ import { authClient } from '../lib/auth';
 import { signOut, useUnsyncedChangeCount } from '../lib/sign-out';
 import { trpc } from '../lib/trpc';
 import { WeekStartSetting } from './WeekStartSetting';
+import { AllergenSettings } from './AllergenSettings';
 import styles from './Household.module.css';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 
@@ -400,6 +401,7 @@ export function Household() {
       )}
 
       <WeekStartSetting />
+      <AllergenSettings />
 
       {/* No lock-in (D52): every recipe as Markdown, which any Hearth imports again. Every
           member, not only the owner: anyone here can already read every recipe. */}

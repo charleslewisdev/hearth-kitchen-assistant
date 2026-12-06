@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { trpc } from '../lib/trpc';
+import { AllergenBadges } from './AllergenBadges';
 import { departmentStyle } from '../lib/departments';
 import { amountText, hasSecondMeasure, useMeasureSystem } from '../lib/measure-system';
 import { sourceSite } from '../lib/source-url';
@@ -23,6 +24,14 @@ type Pane = 'ingredients' | 'steps';
 export function RecipeView() {
   const { slug } = useParams();
   const recipeQuery = trpc.recipe.get.useQuery({ idOrSlug: slug ?? '' });
+  // Which lines name a household allergen (D66), linked recipes followed.
+  const allergenLines = trpc.allergen.forRecipe.useQuery(
+    { recipeId: recipeQuery.data?.id ?? '' },
+    { enabled: recipeQuery.data !== undefined },
+  );
+  const allergensByLine = new Map(
+    (allergenLines.data ?? []).map((l) => [l.ingredientId, l.hits] as const),
+  );
   useDocumentTitle(recipeQuery.data?.title);
   const colorOf = useTagColors();
   const addRecipe = trpc.shoppingList.addRecipe.useMutation();
@@ -310,6 +319,7 @@ export function RecipeView() {
                     <span className={styles.what}>
                       <span className={styles.food}>{ing.foodName ?? ing.linkedRecipe?.title}</span>
                       {ing.note && <span className={styles.note}> {ing.note}</span>}
+                      <AllergenBadges hits={allergensByLine.get(ing.id)} />
                       {ing.linkedRecipe && (
                         <Link to={`/recipes/${ing.linkedRecipe.slug}`} className={styles.linkedTo}>
                           Made from {ing.linkedRecipe.title}

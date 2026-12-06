@@ -36,6 +36,7 @@ vi.mock('../lib/trpc', () => ({
       setRunningLow: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
     tag: { all: { useQuery: vi.fn(() => ({ data: [] })) } },
+    allergen: { forRecipe: { useQuery: vi.fn(() => ({ data: [] })) } },
   },
 }));
 
@@ -117,6 +118,15 @@ function renderView() {
 }
 
 describe('RecipeView', () => {
+  it('marks a line that names a household allergen (D66)', () => {
+    (trpc.allergen.forRecipe.useQuery as unknown as Mock).mockReturnValueOnce({
+      data: [{ ingredientId: 'i1', hits: [{ label: 'Wheat', level: 'avoid', words: ['flour'] }] }],
+    });
+    renderView();
+    const flour = screen.getByText('flour').closest('li') as HTMLElement;
+    expect(within(flour).getByText('Contains wheat')).toBeInTheDocument();
+  });
+
   it('renders the numeric ingredient scaled at base and the "to taste" one with no number', () => {
     renderView();
 

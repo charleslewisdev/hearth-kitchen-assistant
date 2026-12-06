@@ -10,6 +10,8 @@ import {
 import { Link } from 'react-router-dom';
 import { addDays, formatQuantityRange, PLAN_MEALS, weekDates, type PlanMeal } from '@hearth/shared';
 import { trpc } from '../lib/trpc';
+import { AllergenBadges } from './AllergenBadges';
+import type { AllergenHit } from '@hearth/shared';
 import styles from './Plan.module.css';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { formatDay, localToday } from '../lib/dates';
@@ -18,6 +20,8 @@ import { useMediaQuery } from '../lib/useMediaQuery';
 
 // One entry as `plan.week` returns it (repo/plan.ts `PlanEntry`).
 type Entry = {
+  // Household allergens in the recipe (D66); missing on a week cached before they existed.
+  allergens?: AllergenHit[];
   id: string;
   date: string;
   meal: string;
@@ -474,6 +478,7 @@ function EntryRow({
           {title}
         </Link>
         {entry.onList && <span className={styles.onList}>On list</span>}
+        <AllergenBadges hits={entry.allergens} />
       </div>
       <div className={styles.entryControls}>
         <div className={styles.stepper}>

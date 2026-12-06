@@ -1,4 +1,5 @@
 import { router } from '../trpc';
+import { allergenRouter } from './allergen';
 import { cookLogRouter } from './cook-log';
 import { foodRouter } from './food';
 import { householdRouter } from './household';
@@ -10,6 +11,7 @@ import { shoppingRouter } from './shopping';
 import { tagRouter } from './tag';
 
 export const appRouter = router({
+  allergen: allergenRouter,
   cookLog: cookLogRouter,
   food: foodRouter,
   household: householdRouter,
