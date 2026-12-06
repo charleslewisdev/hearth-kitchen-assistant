@@ -100,6 +100,7 @@ const FOOD_DEPARTMENTS: Record<string, Department> = {
   mozzarella: 'Dairy',
   'mozzarella cheese': 'Dairy',
   parmesan: 'Dairy',
+  cheddar: 'Dairy',
   'parmigiano reggiano': 'Dairy',
   pecorino: 'Dairy',
   feta: 'Dairy',
@@ -275,10 +276,52 @@ const MAX_SUFFIX_WORDS = 3;
  *   3. Fall back to the longest known TRAILING phrase of up to three words, so
  *      "boneless chicken" resolves to "chicken" and "extra-virgin olive oil" to
  *      "olive oil" rather than to "oil".
+ *   4. Failing that, look again without what follows a comma and without trailing package words
+ *      (D77), so "sharp cheddar, store brand block" finds "cheddar". A brand usually leads ("Acme
+ *      butter"), which step 3 already handles.
  */
 export function departmentFor(foodName: string): Department | null {
-  const normalized = normalizeFoodName(foodName);
-  if (normalized === '') return null;
+  const found = lookUpDepartment(normalizeFoodName(foodName));
+  if (found !== undefined) return found;
+  const comma = foodName.indexOf(',');
+  const words = normalizeFoodName(comma === -1 ? foodName : foodName.slice(0, comma)).split(' ');
+  while (words.length > 1 && PACKAGE_WORDS.has(words[words.length - 1]!)) words.pop();
+  return lookUpDepartment(normalizeFoodName(words.join(' '))) ?? null;
+}
+
+/** How a food is packed or sized on the shelf, which says nothing about where it is shelved. */
+const PACKAGE_WORDS: ReadonlySet<string> = new Set([
+  'block',
+  'blocks',
+  'bag',
+  'bags',
+  'box',
+  'boxes',
+  'can',
+  'cans',
+  'jar',
+  'jars',
+  'bottle',
+  'bottles',
+  'carton',
+  'cartons',
+  'tub',
+  'tubs',
+  'pack',
+  'package',
+  'packages',
+  'brick',
+  'wedge',
+  'loaf',
+  'family',
+  'size',
+  'value',
+  'large',
+  'small',
+]);
+
+function lookUpDepartment(normalized: string): Department | undefined {
+  if (normalized === '') return undefined;
 
   const exact = NORMALIZED_FOOD_DEPARTMENTS[normalized];
   if (exact !== undefined) return exact;
@@ -292,7 +335,7 @@ export function departmentFor(foodName: string): Department | null {
     const found = NORMALIZED_FOOD_DEPARTMENTS[words.slice(start).join(' ')];
     if (found !== undefined) return found;
   }
-  return null;
+  return undefined;
 }
 
 /** Every department, in the order a store walk usually meets them. Foods with none are "Other". */

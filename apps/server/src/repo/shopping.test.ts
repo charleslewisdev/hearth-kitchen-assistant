@@ -513,3 +513,23 @@ describe('shopping-list repository (add recipe: linked recipes with units and fa
     expect(items.some((i) => i.name === 'part')).toBe(true);
   });
 });
+
+describe('shopping-list repository (prep notes stay in the recipe, D77)', () => {
+  beforeEach(async () => {
+    await resetDb();
+  });
+
+  it('adds a recipe line without its prep note, and a typed staple keeps its note', async () => {
+    const a = await createHousehold();
+    const { id } = await createRecipe(a, {
+      title: 'Roast',
+      servings: 2,
+      ingredientLines: ['2 potatoes, peeled and cut in half'],
+    });
+    const { items } = await addRecipeToList(a, id, 2);
+    expect(items.find((i) => i.name === 'potatoes')?.note).toBeNull();
+
+    const typed = await addManualItem(a, '1 lb butter, unsalted');
+    expect(typed.note).toBe('unsalted');
+  });
+});

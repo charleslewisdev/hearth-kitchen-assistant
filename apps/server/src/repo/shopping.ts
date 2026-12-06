@@ -241,7 +241,6 @@ async function recipeCandidates(
       quantity: recipeIngredient.quantity,
       quantityHigh: recipeIngredient.quantityHigh,
       unit: recipeIngredient.unit,
-      note: recipeIngredient.note,
       rawText: recipeIngredient.rawText,
       scalingMode: recipeIngredient.scalingModeValue,
       linkedRecipeId: recipeIngredient.linkedRecipeId,
@@ -296,7 +295,8 @@ async function recipeCandidates(
       name: ing.foodName ?? ing.rawText,
       quantity: scale({ quantity, mode }, servingsChange),
       unit: ing.unit,
-      note: ing.note,
+      // "Peeled and cut in half" is how to prepare it, not what to buy (D77).
+      note: null,
       department: ing.department,
       sourceRecipeId: recipeRow.id,
     });

@@ -35,7 +35,13 @@ describe('departmentFor', () => {
     ['ice cream', 'Frozen'],
     // Beverages
     ['coffee', 'Beverages'],
+    // Text after a comma and package words drop away (D77)
+    ['sharp cheddar, store brand block', 'Dairy'],
+    ['sharp cheddar block', 'Dairy'],
+    ['Acme unsalted butter', 'Dairy'],
+    ['black beans, 15 oz cans', 'Pantry'],
     // Unknown
+    ['block', null],
     ['unknownthing', null],
     ['', null],
   ])('maps %j -> %j', (input, expected) => {
@@ -63,5 +69,14 @@ describe('departmentFor on the food names real recipes produce', () => {
     const started = Date.now();
     expect(departmentFor(`${'word '.repeat(50_000)}olive oil`)).toBe('Pantry');
     expect(Date.now() - started).toBeLessThan(500);
+  });
+});
+
+describe('departmentFor on long input', () => {
+  it('stays fast on a long name full of commas and package words', () => {
+    const hostile = `${'block '.repeat(5000)},${', can'.repeat(5000)}`;
+    const started = performance.now();
+    expect(departmentFor(hostile)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(200);
   });
 });
