@@ -2,7 +2,7 @@
 
 > **The long-range map: phases, their exit criteria, and where each one stands.** Open work is tracked in [GitHub issues](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues), not here. Each phase becomes its own spec → plan → build cycle when we reach it.
 
-_Last updated: 2026-11-08 (in daily use; PRs #23-#29 shipped; open work moved to GitHub issues)_
+_Last updated: 2026-12-05 (first real week planned and shopped in Hearth; two new specs)_
 
 ## How to read this
 
@@ -17,8 +17,13 @@ _Last updated: 2026-11-08 (in daily use; PRs #23-#29 shipped; open work moved to
 real recipes are being loaded, most of them from cookbooks.
 
 **Open work is in [GitHub issues](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues),** labelled by area (`import`, `ocr`, `shopping-list`,
-`planner`, `pwa`) and by phase (`P3` to `P7`). Next up is interactive import, which asks the cook
-what the parser cannot settle ([#7](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues/7)).
+`planner`, `pwa`) and by phase (`P3` to `P7`).
+
+**Next up (2026-12-05):** a real week was planned and shopped in Hearth, and it set two goals.
+First, a grocery run from "we need groceries" to groceries put away in under three hours: see
+[Fast plan to list](specs/2026-12-05-fast-plan-to-list-design.md). Second, spending and wasting less
+over time: see [Frugal tracking](specs/2026-12-05-frugal-tracking-design.md). Their issues come
+before interactive import ([#7](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues/7)), which waits.
 
 **Shipped 2026-11-08:**
 
@@ -84,7 +89,7 @@ shops at one store. Freshness-aware sequencing is tracked with P4 ([#19](https:/
 
 Portion scaling with per-ingredient non-linear rules; assign extra portions to lunches/freezer; track stored/frozen meals as quick plan options; freshness-aware sequencing.
 **Exit:** scaling is accurate per-ingredient and leftovers/frozen meals flow into planning.
-Tracked in [#19](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues/19).
+Tracked in [#19](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues/19). **2026-12-05:** the ledger widens to tracked foods, restock levels and food sources (D72), in [Frugal tracking](specs/2026-12-05-frugal-tracking-design.md).
 
 ### P5 — Share & export 🟦
 
@@ -97,13 +102,13 @@ Magic-link sharing (flat permission), Markdown export/import between instances, 
 
 Tiered: (T1) feed sale ads in supported formats → (T2) align planning to sales → (T3) brand/over-stock nudges → (T4) scraping/native integration (feasibility-gated).
 **Exit:** at minimum, a user can load a store's sale data and have planning surface aligned recipes.
-Tracked in [#20](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues/20), which starts with whether usable store data exists.
+Tracked in [#20](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues/20), which starts with whether usable store data exists. **2026-12-05:** ads come through pluggable store adapters over a shared toolkit (D74).
 
 ### P7 — Budget & analytics ⬜
 
 Receipt import + parse/itemize, spend-over-time tracking, savings analysis tied back to planning.
 **Exit:** a user can import receipts and see grocery spend trends.
-Tracked in [#21](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues/21).
+Tracked in [#21](https://github.com/charleslewisdev/hearth-kitchen-assistant/issues/21). **2026-12-05:** receipts are read line by line and matched by barcode first, feeding per-item price history (D73).
 
 ### Cross-cutting (ongoing)
 
