@@ -120,6 +120,10 @@ test('signing out with no signal leaves nothing of the list on the phone', async
   await page.getByRole('checkbox', { name: 'Check rice cakes' }).click();
   await page.getByRole('link', { name: 'More' }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
+  // The tick has not synced, so Hearth warns first (#39); the cook signs out anyway.
+  const warning = page.getByRole('alertdialog');
+  await expect(warning).toContainText('synced yet');
+  await warning.getByRole('button', { name: 'Sign out anyway' }).click();
 
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
   const kept = await page.evaluate(() =>
