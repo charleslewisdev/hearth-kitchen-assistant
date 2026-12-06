@@ -14,14 +14,39 @@ vi.mock('../lib/trpc', () => ({
       merge: { useMutation: vi.fn() },
       remove: { useMutation: vi.fn() },
       removeUnused: { useMutation: vi.fn() },
+      setAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
   },
 }));
 
 const FOODS = [
-  { id: 'f1', name: 'green onions', normalizedName: 'green onion', department: 'Produce', uses: 3 },
-  { id: 'f2', name: 'scallions', normalizedName: 'scallion', department: null, uses: 2 },
-  { id: 'f3', name: 'old thing', normalizedName: 'old thing', department: null, uses: 0 },
+  {
+    id: 'f1',
+    name: 'green onions',
+    normalizedName: 'green onion',
+    department: 'Produce',
+    alwaysHave: false,
+    needNext: false,
+    uses: 3,
+  },
+  {
+    id: 'f2',
+    name: 'scallions',
+    normalizedName: 'scallion',
+    department: null,
+    alwaysHave: false,
+    needNext: false,
+    uses: 2,
+  },
+  {
+    id: 'f3',
+    name: 'old thing',
+    normalizedName: 'old thing',
+    department: null,
+    alwaysHave: false,
+    needNext: false,
+    uses: 0,
+  },
 ];
 
 let setDepartment: Mock;
@@ -91,6 +116,37 @@ describe('Foods', () => {
       target: { value: '' },
     });
     expect(setDepartment).toHaveBeenCalledWith({ id: 'f1', department: null });
+  });
+
+  it('marks a food as always have (D65)', () => {
+    const mark = vi.fn();
+    (trpc.food.setAlwaysHave.useMutation as unknown as Mock).mockReturnValue({ mutate: mark });
+    render(<Foods />);
+    fireEvent.click(screen.getByLabelText('Always have scallions'));
+    expect(mark).toHaveBeenCalledWith({ id: 'f2', alwaysHave: true });
+  });
+
+  it('unmarks a food that was always have', () => {
+    const mark = vi.fn();
+    (trpc.food.setAlwaysHave.useMutation as unknown as Mock).mockReturnValue({ mutate: mark });
+    (trpc.food.all.useQuery as unknown as Mock).mockReturnValue({
+      data: [
+        {
+          id: 'f9',
+          name: 'salt',
+          normalizedName: 'salt',
+          department: 'Pantry',
+          alwaysHave: true,
+          needNext: false,
+          uses: 4,
+        },
+      ],
+      isLoading: false,
+      isError: false,
+    });
+    render(<Foods />);
+    fireEvent.click(screen.getByLabelText('Always have salt'));
+    expect(mark).toHaveBeenCalledWith({ id: 'f9', alwaysHave: false });
   });
 
   it('filters by name', () => {

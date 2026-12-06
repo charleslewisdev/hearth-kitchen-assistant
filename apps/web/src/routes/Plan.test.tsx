@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { Plan, localToday } from './Plan';
+import { Plan, builtMessage, localToday } from './Plan';
 import { trpc } from '../lib/trpc';
 
 vi.mock('../lib/trpc', () => ({
@@ -16,6 +16,11 @@ vi.mock('../lib/trpc', () => ({
       syncListServings: { useMutation: vi.fn() },
     },
     recipe: { list: { useQuery: vi.fn() } },
+    shoppingList: { get: { useQuery: vi.fn() } },
+    food: {
+      starterStaples: { useQuery: vi.fn() },
+      answerStarterStaples: { useMutation: vi.fn() },
+    },
     cookLog: {
       add: { useMutation: vi.fn() },
       update: { useMutation: vi.fn(() => ({ mutateAsync: vi.fn(), isPending: false })) },
@@ -32,6 +37,9 @@ const useBuild = trpc.plan.buildList.useMutation as unknown as Mock;
 const useSync = trpc.plan.syncListServings.useMutation as unknown as Mock;
 const useRecipes = trpc.recipe.list.useQuery as unknown as Mock;
 const useUtils = trpc.useUtils as unknown as Mock;
+const useList = trpc.shoppingList.get.useQuery as unknown as Mock;
+const useStarter = trpc.food.starterStaples.useQuery as unknown as Mock;
+const useAnswer = trpc.food.answerStarterStaples.useMutation as unknown as Mock;
 
 let addMutate: Mock;
 let updateMutate: Mock;
@@ -73,6 +81,9 @@ beforeEach(() => {
   useUpdate.mockReturnValue({ mutate: updateMutate, isPending: false });
   useRemove.mockReturnValue({ mutate: removeMutate, isPending: false });
   useBuild.mockReturnValue({ mutate: buildMutate, isPending: false });
+  useList.mockReturnValue({ data: { runningLow: [] } });
+  useStarter.mockReturnValue({ data: { offered: true, foods: [] }, isPending: false });
+  useAnswer.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false });
   useRecipes.mockReturnValue({
     data: [{ id: 'r2', title: 'Pilaf', slug: 'pilaf', servings: 6 }],
     isLoading: false,
@@ -170,6 +181,80 @@ describe('Plan', () => {
     const build = screen.getByRole('button', { name: /Build shopping list \(1 new\)/ });
     fireEvent.click(build);
     expect(buildMutate).toHaveBeenCalledWith({ start: START });
+  });
+
+  it('builds with no new meals when something is running low (D65)', () => {
+    mockWeek([entry({ onList: true })]);
+    useList.mockReturnValue({ data: { runningLow: [{ foodId: 'f1', name: 'salt' }] } });
+    renderPlan();
+    fireEvent.click(screen.getByRole('button', { name: /Build shopping list/ }));
+    expect(buildMutate).toHaveBeenCalledWith({ start: START });
+  });
+
+  it('offers the starter staples once, before the first build, and builds after the answer', () => {
+    const answer = vi.fn();
+    useAnswer.mockReturnValue({ mutate: answer, isPending: false, isError: false });
+    useStarter.mockReturnValue({
+      isPending: false,
+      data: {
+        offered: false,
+        foods: [
+          { id: 'f1', name: 'salt' },
+          { id: 'f2', name: 'olive oil' },
+        ],
+      },
+    });
+    mockWeek([entry()]);
+    renderPlan();
+    fireEvent.click(screen.getByRole('button', { name: /Build shopping list/ }));
+    // Asked first: nothing is built or marked yet.
+    expect(buildMutate).not.toHaveBeenCalled();
+    const panel = screen.getByRole('group', { name: /always have these/ });
+    fireEvent.click(within(panel).getByLabelText('olive oil'));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Mark them and build' }));
+    expect(answer).toHaveBeenCalledWith({ foodIds: ['f1'] });
+  });
+
+  it('closes the starter offer on Cancel without answering or building', () => {
+    const answer = vi.fn();
+    useAnswer.mockReturnValue({ mutate: answer, isPending: false, isError: false });
+    useStarter.mockReturnValue({
+      isPending: false,
+      data: { offered: false, foods: [{ id: 'f1', name: 'salt' }] },
+    });
+    mockWeek([entry()]);
+    renderPlan();
+    fireEvent.click(screen.getByRole('button', { name: /Build shopping list/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('group', { name: /always have these/ })).not.toBeInTheDocument();
+    expect(answer).not.toHaveBeenCalled();
+    expect(buildMutate).not.toHaveBeenCalled();
+  });
+
+  it('waits for the starter question before it builds', () => {
+    useStarter.mockReturnValue({ isPending: true, data: undefined });
+    mockWeek([entry()]);
+    renderPlan();
+    expect(screen.getByRole('button', { name: /Build shopping list/ })).toBeDisabled();
+  });
+
+  it('reads a list kept from before Running low existed', () => {
+    useList.mockReturnValue({ data: { items: [] } });
+    mockWeek([entry()]);
+    renderPlan();
+    expect(screen.getByRole('button', { name: /Build shopping list/ })).toBeEnabled();
+  });
+
+  it('says how many running-low foods a build added', () => {
+    expect(builtMessage({ added: 2, runningLow: 1 })).toBe(
+      'Added 2 meals and 1 thing you were low on to your list.',
+    );
+    expect(builtMessage({ added: 0, runningLow: 3 })).toBe(
+      'Added 3 things you were low on to your list.',
+    );
+    expect(builtMessage({ added: 0, runningLow: 0 })).toBe(
+      'Everything this week is already on your list.',
+    );
   });
 
   it('disables build when everything is on the list', () => {

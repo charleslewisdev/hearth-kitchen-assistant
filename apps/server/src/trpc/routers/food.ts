@@ -2,13 +2,16 @@ import { z } from 'zod';
 import { router, protectedProcedure } from '../trpc';
 import { DEPARTMENTS } from '@hearth/shared';
 import {
+  answerStarterStaples,
   deleteAllUnusedFoods,
   deleteUnusedFood,
   listFoods,
   mergeFoods,
   renameFood,
   searchFoods,
+  setAlwaysHave,
   setFoodDepartment,
+  starterStaplesOffer,
 } from '../../repo/foods';
 import { MAX_SEARCH_LENGTH } from './recipe';
 
@@ -47,4 +50,14 @@ export const foodRouter = router({
     .input(z.object({ id: z.string().uuid() }))
     .mutation(({ ctx, input }) => deleteUnusedFood(ctx.householdId, input.id)),
   removeUnused: protectedProcedure.mutation(({ ctx }) => deleteAllUnusedFoods(ctx.householdId)),
+
+  // Things you always have (D65). Running low is on the list router, to be queued offline.
+  setAlwaysHave: protectedProcedure
+    .input(z.object({ id: z.string().uuid(), alwaysHave: z.boolean() }))
+    .mutation(({ ctx, input }) => setAlwaysHave(ctx.householdId, input.id, input.alwaysHave)),
+  // The starter set offered at the first Build shopping list, and the cook's answer to it.
+  starterStaples: protectedProcedure.query(({ ctx }) => starterStaplesOffer(ctx.householdId)),
+  answerStarterStaples: protectedProcedure
+    .input(z.object({ foodIds: z.array(z.string().uuid()).max(50) }))
+    .mutation(({ ctx, input }) => answerStarterStaples(ctx.householdId, input.foodIds)),
 });

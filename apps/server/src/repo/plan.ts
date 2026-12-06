@@ -9,6 +9,7 @@ type MealType = (typeof mealType.enumValues)[number];
 import {
   addCandidatesTx,
   addRecipeToListTx,
+  addRunningLowTx,
   recipeListCandidates,
   subtractFromListTx,
   type Candidate,
@@ -189,12 +190,13 @@ export async function removeEntry(householdId: string, id: string): Promise<bool
 }
 
 // Build shopping list (D44): add every entry of the week that is not on the list yet, and mark
-// it, in one transaction, so a second build adds only what is new. Entries lock with FOR UPDATE
+// it, in one transaction, so a second build adds only what is new. Foods marked Running low go on
+// too, and their marks clear, even when no meal is new (D65). Entries lock with FOR UPDATE
 // SKIP LOCKED so two people tapping at once cannot both add the same meal.
 export async function buildListForWeek(
   householdId: string,
   start: string,
-): Promise<{ added: number }> {
+): Promise<{ added: number; runningLow: number }> {
   return withHousehold(householdId, async (tx) => {
     const pending = await tx
       .select({
@@ -221,7 +223,8 @@ export async function buildListForWeek(
         .set({ addedToListAt: sql`now()`, listServings: entry.servings })
         .where(and(eq(mealPlanEntry.householdId, householdId), eq(mealPlanEntry.id, entry.id)));
     }
-    return { added: pending.length };
+    const runningLow = await addRunningLowTx(tx, householdId);
+    return { added: pending.length, runningLow };
   });
 }
 
@@ -265,7 +268,12 @@ export async function syncListServings(
     }
 
     if (choice === 'update') {
-      const before = await recipeListCandidates(tx, householdId, entry.recipeId, entry.listServings);
+      const before = await recipeListCandidates(
+        tx,
+        householdId,
+        entry.recipeId,
+        entry.listServings,
+      );
       const after = await recipeListCandidates(tx, householdId, entry.recipeId, entry.servings);
       const was = totals(before ?? []);
       const now = totals(after ?? []);

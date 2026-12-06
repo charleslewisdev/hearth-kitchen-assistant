@@ -46,7 +46,7 @@ describe('plan router', () => {
     expect(week.start).toBe('2026-09-21');
     expect(week.entries).toHaveLength(1);
 
-    expect(await caller.plan.buildList({ start: week.start })).toEqual({ added: 1 });
+    expect(await caller.plan.buildList({ start: week.start })).toEqual({ added: 1, runningLow: 0 });
     const list = await caller.shoppingList.get();
     expect(list.items.find((i) => i.name === 'rice')?.quantity).toBe(2);
   });

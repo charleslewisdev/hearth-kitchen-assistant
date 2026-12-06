@@ -62,7 +62,9 @@ export function Plan() {
   // A planned meal being logged as cooked, and the last one that was, for the status line.
   const [logging, setLogging] = useState<Entry | null>(null);
   const [logged, setLogged] = useState<string | null>(null);
-  const [built, setBuilt] = useState<number | null>(null);
+  const [built, setBuilt] = useState<{ added: number; runningLow: number } | null>(null);
+  // The starter staples panel, open after Build shopping list was tapped on a first build (D65).
+  const [offering, setOffering] = useState(false);
 
   const utils = trpc.useUtils();
   const invalidate = () => utils.plan.week.invalidate();
@@ -70,6 +72,8 @@ export function Plan() {
     { date: anchor },
     { placeholderData: (previous) => previous },
   );
+  const list = trpc.shoppingList.get.useQuery();
+  const starter = trpc.food.starterStaples.useQuery();
   // A move or a servings change shows at once (a dropped meal must not jump back to where it
   // was while the server answers), rolls back if the server refuses, and ends with a refetch.
   // The cached week is the one on screen; a move never leaves it.
@@ -102,7 +106,7 @@ export function Plan() {
   });
   const build = trpc.plan.buildList.useMutation({
     onSuccess: (result) => {
-      setBuilt(result.added);
+      setBuilt(result);
       void invalidate();
       void utils.shoppingList.get.invalidate();
     },
@@ -141,6 +145,18 @@ export function Plan() {
   const { start } = week.data;
   const entries: Entry[] = week.data.entries;
   const pending = entries.filter((e) => !e.onList).length;
+  // Foods marked Running low go on with the next build, even when no meal is new (D65).
+  // `?.` twice: a list kept on this phone from before Running low existed has no such field.
+  const runningLow = list.data?.runningLow?.length ?? 0;
+  const canBuild = pending > 0 || runningLow > 0;
+
+  function startBuild() {
+    setBuilt(null);
+    // Asked once per household, and only when it has any of the starter foods to mark. Build waits
+    // for the question to load; if it could not, the build goes ahead and the offer waits.
+    if (starter.data && !starter.data.offered && starter.data.foods.length > 0) setOffering(true);
+    else build.mutate({ start });
+  }
   const days = weekDates(start);
 
   function go(date: string) {
@@ -216,18 +232,26 @@ export function Plan() {
           <button
             type="button"
             className={styles.build}
-            disabled={pending === 0 || build.isPending}
-            onClick={() => build.mutate({ start })}
+            disabled={!canBuild || build.isPending || offering || starter.isPending}
+            onClick={startBuild}
           >
             Build shopping list{pending > 0 ? ` (${pending} new)` : ''}
           </button>
         </div>
+        {offering && starter.data && (
+          <StarterStaples
+            foods={starter.data.foods}
+            onCancel={() => setOffering(false)}
+            onAnswered={() => {
+              setOffering(false);
+              void utils.food.starterStaples.invalidate();
+              build.mutate({ start });
+            }}
+          />
+        )}
         {built !== null && (
           <p className={styles.built} role="status">
-            {built === 0
-              ? 'Everything this week is already on your list.'
-              : `Added ${built} ${built === 1 ? 'meal' : 'meals'} to your list.`}{' '}
-            <Link to="/shop">Open the list</Link>
+            {builtMessage(built)} <Link to="/shop">Open the list</Link>
           </p>
         )}
         {/* A refused move or servings change has already been put back on screen; say so. */}
@@ -690,5 +714,88 @@ function MoveSheet({
         </div>
       </form>
     </Sheet>
+  );
+}
+
+/** What a build did, in one line. */
+export function builtMessage({ added, runningLow }: { added: number; runningLow: number }): string {
+  const meals = added === 1 ? '1 meal' : `${added} meals`;
+  const low = runningLow === 1 ? '1 thing you were low on' : `${runningLow} things you were low on`;
+  if (added === 0 && runningLow === 0) return 'Everything this week is already on your list.';
+  if (runningLow === 0) return `Added ${meals} to your list.`;
+  if (added === 0) return `Added ${low} to your list.`;
+  return `Added ${meals} and ${low} to your list.`;
+}
+
+/**
+ * Asked once, at a household's first Build shopping list (D65): the starter foods its recipes use,
+ * all ticked, to mark as always have. Nothing is marked unless the cook says so.
+ */
+function StarterStaples({
+  foods,
+  onAnswered,
+  onCancel,
+}: {
+  foods: Array<{ id: string; name: string }>;
+  onAnswered: () => void;
+  /** Close without answering: no build, and the offer is made again next time. */
+  onCancel: () => void;
+}) {
+  const [kept, setKept] = useState(() => new Set(foods.map((f) => f.id)));
+  const answer = trpc.food.answerStarterStaples.useMutation({ onSuccess: onAnswered });
+  const toggle = (id: string) =>
+    setKept((old) => {
+      const next = new Set(old);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  return (
+    <div className={styles.starter} role="group" aria-labelledby="starter-title">
+      <p id="starter-title" className={styles.starterTitle}>
+        Do you always have these? Hearth will leave them off your lists.
+      </p>
+      <ul className={styles.starterList}>
+        {foods.map((f) => (
+          <li key={f.id}>
+            <label>
+              <input type="checkbox" checked={kept.has(f.id)} onChange={() => toggle(f.id)} />{' '}
+              {f.name}
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className={styles.starterActions}>
+        <button
+          type="button"
+          className={styles.build}
+          disabled={answer.isPending}
+          onClick={() => answer.mutate({ foodIds: [...kept] })}
+        >
+          {kept.size > 0 ? 'Mark them and build' : 'Build'}
+        </button>
+        <button
+          type="button"
+          className={styles.navButton}
+          disabled={answer.isPending}
+          onClick={() => answer.mutate({ foodIds: [] })}
+        >
+          No, build without
+        </button>
+        <button
+          type="button"
+          className={styles.navButton}
+          disabled={answer.isPending}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+      </div>
+      {answer.isError && (
+        <p className={styles.error} role="alert">
+          Couldn’t save that. Please try again.
+        </p>
+      )}
+    </div>
   );
 }

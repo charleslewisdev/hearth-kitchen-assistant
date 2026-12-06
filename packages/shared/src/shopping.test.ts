@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { isNeverBought, itemMergeKey, quantityToBuy } from './shopping';
+import { isNeverBought, itemMergeKey, quantityToBuy, STARTER_STAPLES } from './shopping';
+import { normalizeFoodName } from './food-name';
+import { parseIngredientLine } from './ingredient';
 
 const base = { foodId: 'f1', unit: 'cup', quantity: 1 };
 
@@ -61,5 +63,21 @@ describe('quantityToBuy', () => {
   it('buys nothing measured for a line with no amount', () => {
     expect(quantityToBuy(null, null)).toBeNull();
     expect(quantityToBuy(null, 3)).toBeNull();
+  });
+});
+
+describe('STARTER_STAPLES', () => {
+  it('holds normalized names, since foods match on their normalized name', () => {
+    for (const name of STARTER_STAPLES) expect(normalizeFoodName(name)).toBe(name);
+  });
+
+  it.each([
+    '1 tsp kosher salt',
+    '1/2 tsp freshly ground black pepper',
+    '2 tbsp extra-virgin olive oil',
+    'salt and pepper to taste',
+    '1 tsp fine sea salt',
+  ])('covers the common spelling in "%s"', (line) => {
+    expect(STARTER_STAPLES).toContain(normalizeFoodName(parseIngredientLine(line).foodName));
   });
 });

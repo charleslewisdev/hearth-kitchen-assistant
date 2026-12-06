@@ -274,49 +274,53 @@ export function RecipeView() {
 
       {pane === 'ingredients' ? (
         <>
-        {hasSecondMeasure(recipe.ingredients) && (
-          <div className={styles.measureSwitch} role="radiogroup" aria-label="Measures">
-            {(['us', 'metric'] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                role="radio"
-                aria-checked={measureSystem === option}
-                className={measureSystem === option ? styles.measureActive : styles.measure}
-                onClick={() => setMeasureSystem(option)}
-              >
-                {option === 'us' ? 'US' : 'Metric'}
-              </button>
-            ))}
-          </div>
-        )}
-        <ul className={styles.ingredients}>
-          {[...recipe.ingredients]
-            .sort((a, b) => a.position - b.position)
-            .map((ing) => {
-              const amount = amountText(ing, measureSystem, { from: recipe.servings, to: servings });
-              return (
-                <li
-                  key={ing.id}
-                  className={ing.linkedRecipe ? styles.linkedIngredient : styles.ingredient}
-                  style={departmentStyle(ing.department)}
+          {hasSecondMeasure(recipe.ingredients) && (
+            <div className={styles.measureSwitch} role="radiogroup" aria-label="Measures">
+              {(['us', 'metric'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  role="radio"
+                  aria-checked={measureSystem === option}
+                  className={measureSystem === option ? styles.measureActive : styles.measure}
+                  onClick={() => setMeasureSystem(option)}
                 >
-                  <span className={styles.dot} aria-hidden="true" />
-                  <span className={styles.amount}>{amount}</span>
-                  <span className={styles.what}>
-                    <span className={styles.food}>{ing.foodName ?? ing.linkedRecipe?.title}</span>
-                    {ing.note && <span className={styles.note}> {ing.note}</span>}
-                    {ing.linkedRecipe && (
-                      <Link to={`/recipes/${ing.linkedRecipe.slug}`} className={styles.linkedTo}>
-                        Made from {ing.linkedRecipe.title}
-                        <span aria-hidden="true"> ›</span>
-                      </Link>
-                    )}
-                  </span>
-                </li>
-              );
-            })}
-        </ul>
+                  {option === 'us' ? 'US' : 'Metric'}
+                </button>
+              ))}
+            </div>
+          )}
+          <ul className={styles.ingredients}>
+            {[...recipe.ingredients]
+              .sort((a, b) => a.position - b.position)
+              .map((ing) => {
+                const amount = amountText(ing, measureSystem, {
+                  from: recipe.servings,
+                  to: servings,
+                });
+                return (
+                  <li
+                    key={ing.id}
+                    className={ing.linkedRecipe ? styles.linkedIngredient : styles.ingredient}
+                    style={departmentStyle(ing.department)}
+                  >
+                    <span className={styles.dot} aria-hidden="true" />
+                    <span className={styles.amount}>{amount}</span>
+                    <span className={styles.what}>
+                      <span className={styles.food}>{ing.foodName ?? ing.linkedRecipe?.title}</span>
+                      {ing.note && <span className={styles.note}> {ing.note}</span>}
+                      {ing.linkedRecipe && (
+                        <Link to={`/recipes/${ing.linkedRecipe.slug}`} className={styles.linkedTo}>
+                          Made from {ing.linkedRecipe.title}
+                          <span aria-hidden="true"> ›</span>
+                        </Link>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+          </ul>
+          <RunningLow ingredients={recipe.ingredients} />
         </>
       ) : (
         <ol className={styles.steps}>
@@ -437,5 +441,61 @@ export function RecipeView() {
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * "Running low on any of these?" (D65), folded under the ingredients: each food the recipe uses,
+ * to put on the next Build shopping list. Folded away because it is rarely what a cook came for.
+ */
+function RunningLow({
+  ingredients,
+}: {
+  ingredients: Array<{ foodId: string | null; foodName: string | null }>;
+}) {
+  const utils = trpc.useUtils();
+  const [open, setOpen] = useState(false);
+  const list = trpc.shoppingList.get.useQuery(undefined, { enabled: open });
+  // On the list router, so a tap made offline is queued with the list's changes (D56).
+  const setRunningLow = trpc.shoppingList.setRunningLow.useMutation({
+    onSettled: () => utils.shoppingList.get.invalidate(),
+  });
+  const foods = [
+    ...new Map(
+      ingredients
+        .filter((i): i is { foodId: string; foodName: string } => !!i.foodId && !!i.foodName)
+        .map((i) => [i.foodId, i.foodName]),
+    ),
+  ];
+  if (foods.length === 0) return null;
+  // `?.` twice: a list kept on this phone from before Running low existed has no such field.
+  const low = new Set(list.data?.runningLow?.map((f) => f.foodId) ?? []);
+  // Until the list has loaded, a chip cannot say whether its food is marked already.
+  const ready = list.data !== undefined;
+  return (
+    <details className={styles.runningLow} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Running low on any of these?</summary>
+      {open && (
+        <>
+          <p className={styles.runningLowHint}>The next Build shopping list adds what you mark.</p>
+          <ul className={styles.runningLowList}>
+            {foods.map(([id, name]) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  className={styles.runningLowButton}
+                  aria-pressed={low.has(id)}
+                  disabled={!ready || setRunningLow.isPending}
+                  onClick={() => setRunningLow.mutate({ foodId: id, runningLow: !low.has(id) })}
+                >
+                  {name}
+                  {low.has(id) && <span aria-hidden="true"> ✓</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </details>
   );
 }

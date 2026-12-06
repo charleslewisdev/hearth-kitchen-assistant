@@ -199,6 +199,122 @@ export function ShoppingList() {
       setNotice(amountErrorMessage(err));
     },
   });
+  // Things you always have, and Running low (D65). All three are list changes, so a tap made
+  // offline shows at once and is queued with the rest (D56).
+  const failed = (what: string) => () => setNotice(`Couldn’t ${what}. Please try again.`);
+  const withMarks = <T,>(
+    apply: (data: ListData, input: T) => ListData,
+  ): {
+    onMutate: (input: T) => Promise<{ previous?: ListData }>;
+    onError: (err: unknown, input: T, context?: { previous?: ListData }) => void;
+    onSettled: () => Promise<void>;
+  } => ({
+    onMutate: async (input: T) => {
+      await utils.shoppingList.get.cancel();
+      const previous = utils.shoppingList.get.getData();
+      utils.shoppingList.get.setData(undefined, (old: ListData | undefined) =>
+        old ? apply(old, input) : old,
+      );
+      return { previous };
+    },
+    onError: (_err, _input, context) => {
+      if (context?.previous) utils.shoppingList.get.setData(undefined, context.previous);
+    },
+    onSettled: invalidate,
+  });
+  const addFoodUpdates = withMarks<{ foodId: string }>((data, { foodId }) => {
+    const f = data.onHand.find((o) => o.foodId === foodId);
+    if (!f) return data;
+    return {
+      ...data,
+      onHand: data.onHand.filter((o) => o.foodId !== foodId),
+      items: [
+        ...data.items,
+        {
+          id: `${PENDING_PREFIX}${foodId}`,
+          householdId: data.list.householdId,
+          listId: data.list.id,
+          foodId,
+          name: f.name,
+          quantity: null,
+          unit: null,
+          note: null,
+          department: f.department,
+          checked: false,
+          source: 'manual',
+          sourceRecipeId: null,
+          position: Number.MAX_SAFE_INTEGER,
+        },
+      ],
+    };
+  });
+  const addFood = trpc.shoppingList.addFood.useMutation({
+    ...addFoodUpdates,
+    onError: (err, input, context) => {
+      addFoodUpdates.onError(err, input, context);
+      failed('add that')();
+    },
+  });
+  // What "We always have this" took off, so Undo can put it back.
+  const [assumed, setAssumed] = useState<{ foodId: string; name: string; lines: Item[] } | null>(
+    null,
+  );
+  const alwaysHaveUpdates = withMarks<{ foodId: string; itemId: string }>(
+    (data, { foodId, itemId }) => ({
+      ...data,
+      items: data.items.filter(
+        (i) => i.checked || i.foodId !== foodId || (i.source !== 'recipe' && i.id !== itemId),
+      ),
+    }),
+  );
+  const markAlwaysHave = trpc.shoppingList.markAlwaysHave.useMutation({
+    ...alwaysHaveUpdates,
+    onError: (err, input, context) => {
+      alwaysHaveUpdates.onError(err, input, context);
+      setAssumed(null);
+      failed('mark that')();
+    },
+  });
+  const unmarkAlwaysHave = trpc.food.setAlwaysHave.useMutation({
+    onSettled: invalidate,
+    onError: failed('undo that'),
+  });
+  function alwaysHave(item: Item) {
+    const lines = items.filter(
+      (i) => !i.checked && i.foodId === item.foodId && (i.source === 'recipe' || i.id === item.id),
+    );
+    setNotice(null);
+    setAssumed({ foodId: item.foodId!, name: item.name, lines });
+    markAlwaysHave.mutate({ foodId: item.foodId!, itemId: item.id });
+  }
+  // Undo puts the lines back as typed lines with their amounts, and the food back to a normal one.
+  function undoAlwaysHave() {
+    if (!assumed) return;
+    unmarkAlwaysHave.mutate({ id: assumed.foodId, alwaysHave: false });
+    for (const line of assumed.lines) {
+      addItem.mutate({ text: `${listAmountText(line.quantity, line.unit)} ${line.name}`.trim() });
+    }
+    setAssumed(null);
+  }
+  const runningLowUpdates = withMarks<{ foodId: string; runningLow: boolean }>(
+    (data, { foodId, runningLow }) => {
+      const rest = data.runningLow.filter((f) => f.foodId !== foodId);
+      const known =
+        data.items.find((i) => i.foodId === foodId) ?? data.onHand.find((f) => f.foodId === foodId);
+      if (!runningLow || !known) return { ...data, runningLow: rest };
+      return {
+        ...data,
+        runningLow: [...rest, { foodId, name: known.name, department: known.department }],
+      };
+    },
+  );
+  const setRunningLow = trpc.shoppingList.setRunningLow.useMutation({
+    ...runningLowUpdates,
+    onError: (err, input, context) => {
+      runningLowUpdates.onError(err, input, context);
+      failed('save that')();
+    },
+  });
   const clearChecked = trpc.shoppingList.clearChecked.useMutation(
     optimistic<void>((items) => items.filter((i) => !i.checked)),
   );
@@ -252,6 +368,26 @@ export function ShoppingList() {
   const unchecked = items.filter((i) => !i.checked);
   const checked = items.filter((i) => i.checked);
   const sections = groupByDepartment(unchecked);
+  // `?? []`: a copy kept on this phone from before these fields existed has neither.
+  const onHand = query.data?.onHand ?? [];
+  const runningLow = query.data?.runningLow ?? [];
+  const lowIds = new Set(runningLow.map((f) => f.foodId));
+  const rowActions = (item: Item) => ({
+    onToggle: () => toggleChecked.mutate({ itemId: item.id, checked: !item.checked }),
+    onRemove: () => removeItem.mutate({ itemId: item.id }),
+    onSetAmount: (text: string, seen: AmountEdit['seen']) => {
+      setNotice(null);
+      setAmount.mutate({ itemId: item.id, text, seen });
+    },
+    food: item.foodId
+      ? {
+          runningLow: lowIds.has(item.foodId),
+          onAlwaysHave: () => alwaysHave(item),
+          onRunningLow: (on: boolean) =>
+            setRunningLow.mutate({ foodId: item.foodId!, runningLow: on }),
+        }
+      : null,
+  });
 
   return (
     <section className={styles.screen}>
@@ -322,6 +458,18 @@ export function ShoppingList() {
         </div>
       )}
 
+      {assumed && (
+        <div className={styles.notice} role="status">
+          <span>{assumed.name} is assumed on hand now, and left off your lists.</span>
+          <button type="button" className={styles.noticeDismiss} onClick={undoAlwaysHave}>
+            Undo
+          </button>
+          <button type="button" className={styles.noticeDismiss} onClick={() => setAssumed(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <form className={styles.addBar} onSubmit={handleAdd}>
         <input
           className={styles.addInput}
@@ -375,16 +523,7 @@ export function ShoppingList() {
           </div>
           <ul className={styles.items}>
             {section.items.map((item) => (
-              <ItemRow
-                key={item.id}
-                item={item}
-                onToggle={() => toggleChecked.mutate({ itemId: item.id, checked: !item.checked })}
-                onRemove={() => removeItem.mutate({ itemId: item.id })}
-                onSetAmount={(text, seen) => {
-                  setNotice(null);
-                  setAmount.mutate({ itemId: item.id, text, seen });
-                }}
-              />
+              <ItemRow key={item.id} item={item} {...rowActions(item)} />
             ))}
           </ul>
         </div>
@@ -395,17 +534,56 @@ export function ShoppingList() {
           <summary className={styles.doneSummary}>Done ({checked.length})</summary>
           <ul className={styles.items}>
             {checked.map((item) => (
-              <ItemRow
-                key={item.id}
-                item={item}
-                done
-                onToggle={() => toggleChecked.mutate({ itemId: item.id, checked: !item.checked })}
-                onRemove={() => removeItem.mutate({ itemId: item.id })}
-                onSetAmount={(text, seen) => {
-                  setNotice(null);
-                  setAmount.mutate({ itemId: item.id, text, seen });
-                }}
-              />
+              <ItemRow key={item.id} item={item} done {...rowActions(item)} />
+            ))}
+          </ul>
+        </details>
+      )}
+
+      {runningLow.length > 0 && (
+        <div className={styles.runningLow}>
+          <p className={styles.runningLowText}>
+            Running low, so the next Build shopping list adds these. Tap one to take it off.
+          </p>
+          <ul className={styles.runningLowList}>
+            {runningLow.map((f) => (
+              <li key={f.foodId}>
+                <button
+                  type="button"
+                  className={styles.menuAction}
+                  aria-pressed="true"
+                  onClick={() => setRunningLow.mutate({ foodId: f.foodId, runningLow: false })}
+                  aria-label={`${f.name}, running low. Take it off the next build`}
+                >
+                  {f.name}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Folded away (D63): the foods the household always has, one tap from the list. */}
+      {onHand.length > 0 && (
+        <details className={styles.done}>
+          <summary className={styles.doneSummary}>Assumed on hand ({onHand.length})</summary>
+          <ul className={styles.items}>
+            {onHand.map((f) => (
+              <li key={f.foodId} className={styles.item}>
+                <div className={styles.itemRow}>
+                  <span className={styles.itemText}>
+                    <span className={styles.name}>{f.name}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className={styles.menuAction}
+                    onClick={() => addFood.mutate({ foodId: f.foodId })}
+                    aria-label={`Need ${f.name} this time`}
+                  >
+                    Need it this time
+                  </button>
+                </div>
+              </li>
             ))}
           </ul>
         </details>
@@ -414,19 +592,29 @@ export function ShoppingList() {
   );
 }
 
+/** What a line can do to its food (D65); null for a line with no food behind it. */
+type FoodActions = {
+  runningLow: boolean;
+  onAlwaysHave: () => void;
+  onRunningLow: (on: boolean) => void;
+} | null;
+
 function ItemRow({
   item,
   done = false,
   onToggle,
   onRemove,
   onSetAmount,
+  food,
 }: {
   item: Item;
   done?: boolean;
   onToggle: () => void;
   onRemove: () => void;
   onSetAmount: (text: string, seen: AmountEdit['seen']) => void;
+  food: FoodActions;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
   // Added on this phone and not yet confirmed: the server has no id for it to tick or remove.
   const pending = item.id.startsWith(PENDING_PREFIX);
   const amount = amountLabel(item.quantity, item.unit);
@@ -483,7 +671,47 @@ function ItemRow({
         >
           ×
         </button>
+        {food && (
+          <button
+            type="button"
+            className={styles.menuButton}
+            onClick={() => setMenuOpen((o) => !o)}
+            disabled={pending}
+            aria-expanded={menuOpen}
+            aria-label={`More for ${item.name}`}
+          >
+            ⋯
+          </button>
+        )}
       </div>
+      {food && menuOpen && (
+        <div className={styles.menu}>
+          <button
+            type="button"
+            className={styles.menuAction}
+            onClick={() => {
+              setMenuOpen(false);
+              food.onAlwaysHave();
+            }}
+          >
+            We always have this
+          </button>
+          {/* Only on a bought line: one still to buy is already on its way home. */}
+          {done && (
+            <button
+              type="button"
+              className={styles.menuAction}
+              aria-pressed={food.runningLow}
+              onClick={() => {
+                setMenuOpen(false);
+                food.onRunningLow(!food.runningLow);
+              }}
+            >
+              Running low{food.runningLow && <span aria-hidden="true"> ✓</span>}
+            </button>
+          )}
+        </div>
+      )}
       {editingFrom && (
         <AmountEditor
           name={item.name}

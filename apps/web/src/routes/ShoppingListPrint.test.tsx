@@ -9,12 +9,16 @@ import { trpc } from '../lib/trpc';
 vi.mock('../lib/trpc', () => ({
   trpc: {
     useUtils: vi.fn(),
+    food: { setAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn() })) } },
     shoppingList: {
       get: { useQuery: vi.fn() },
       addItem: { useMutation: vi.fn() },
       toggleChecked: { useMutation: vi.fn() },
       removeItem: { useMutation: vi.fn() },
       clearChecked: { useMutation: vi.fn() },
+      addFood: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      markAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      setRunningLow: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       setAmount: { useMutation: vi.fn() },
     },
   },

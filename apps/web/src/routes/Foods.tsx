@@ -11,6 +11,8 @@ type Food = {
   name: string;
   normalizedName: string;
   department: string | null;
+  alwaysHave: boolean;
+  needNext: boolean;
   uses: number;
 };
 
@@ -34,6 +36,7 @@ export function Foods() {
   };
   const setDepartment = trpc.food.setDepartment.useMutation({ onSuccess: refresh });
   const removeUnused = trpc.food.removeUnused.useMutation({ onSuccess: refresh });
+  const setAlwaysHave = trpc.food.setAlwaysHave.useMutation({ onSettled: refresh });
 
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -116,6 +119,16 @@ export function Foods() {
                   </option>
                 ))}
               </select>
+              {/* D65: Build shopping list leaves it off and shows it as assumed on hand. */}
+              <label className={styles.alwaysHave}>
+                <input
+                  type="checkbox"
+                  checked={f.alwaysHave}
+                  aria-label={`Always have ${f.name}`}
+                  onChange={(e) => setAlwaysHave.mutate({ id: f.id, alwaysHave: e.target.checked })}
+                />
+                Always have
+              </label>
               <button
                 type="button"
                 className={styles.textButton}

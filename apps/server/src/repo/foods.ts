@@ -1,7 +1,13 @@
-import { and, asc, count, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
-import { normalizeFoodName, departmentFor } from '@hearth/shared';
-import { food, recipeIngredient, shoppingListItem, type Food } from '../db/schema';
+import { normalizeFoodName, departmentFor, STARTER_STAPLES } from '@hearth/shared';
+import {
+  food,
+  householdSettings,
+  recipeIngredient,
+  shoppingListItem,
+  type Food,
+} from '../db/schema';
 import { FOOD_NAME_TAKEN_MESSAGE } from '../messages';
 import { withHousehold } from './tenant';
 import type { Tx } from './tenant';
@@ -85,6 +91,10 @@ export interface FoodRow {
   name: string;
   normalizedName: string;
   department: string | null;
+  /** The household keeps it in stock; Build shopping list leaves it off (D65). */
+  alwaysHave: boolean;
+  /** Running low: the next Build shopping list adds it. */
+  needNext: boolean;
   /** How many recipe ingredient lines point at it. Zero means nothing but maybe a list item. */
   uses: number;
 }
@@ -97,6 +107,8 @@ export async function listFoods(householdId: string): Promise<FoodRow[]> {
         name: food.name,
         normalizedName: food.normalizedName,
         department: food.department,
+        alwaysHave: food.alwaysHave,
+        needNext: food.needNext,
         uses: count(recipeIngredient.id),
       })
       .from(food)
@@ -182,8 +194,19 @@ export async function mergeFoods(
     throw new TRPCError({ code: 'BAD_REQUEST', message: 'A food cannot merge into itself' });
   }
   return withHousehold(householdId, async (tx) => {
-    await ownFood(tx, householdId, fromId);
+    const from = await ownFood(tx, householdId, fromId);
     const into = await ownFood(tx, householdId, intoId);
+    // Either food's marks carry over: a staple stays a staple, and running low stays on the
+    // next build.
+    if ((from.alwaysHave && !into.alwaysHave) || (from.needNext && !into.needNext)) {
+      await tx
+        .update(food)
+        .set({
+          alwaysHave: from.alwaysHave || into.alwaysHave,
+          needNext: from.needNext || into.needNext,
+        })
+        .where(and(eq(food.householdId, householdId), eq(food.id, intoId)));
+    }
     await tx
       .update(recipeIngredient)
       .set({ foodId: intoId })
@@ -235,5 +258,93 @@ export async function deleteAllUnusedFoods(householdId: string): Promise<number>
       )
       .returning({ id: food.id });
     return deleted.length;
+  });
+}
+
+// Mark a food as one the household always has, or not (D65). Throws NOT_FOUND for a food that is
+// not the household's.
+export async function setAlwaysHave(
+  householdId: string,
+  id: string,
+  alwaysHave: boolean,
+): Promise<void> {
+  return withHousehold(householdId, async (tx) => {
+    await ownFood(tx, householdId, id);
+    await tx
+      .update(food)
+      .set({ alwaysHave })
+      .where(and(eq(food.householdId, householdId), eq(food.id, id)));
+  });
+}
+
+// Running low (D65): the next Build shopping list adds the food once and clears the mark.
+export async function setNeedNext(
+  householdId: string,
+  id: string,
+  needNext: boolean,
+): Promise<void> {
+  return withHousehold(householdId, async (tx) => {
+    await ownFood(tx, householdId, id);
+    await tx
+      .update(food)
+      .set({ needNext })
+      .where(and(eq(food.householdId, householdId), eq(food.id, id)));
+  });
+}
+
+export interface StarterStaplesOffer {
+  /** Whether the household has been asked already, whatever it answered. */
+  offered: boolean;
+  /** The household's foods from the starter set that are not marked yet, by name. */
+  foods: Array<{ id: string; name: string }>;
+}
+
+// What to offer at the first Build shopping list: the starter staples this household's recipes
+// already use. Nothing is marked here; the cook answers through `answerStarterStaples`.
+export async function starterStaplesOffer(householdId: string): Promise<StarterStaplesOffer> {
+  return withHousehold(householdId, async (tx) => {
+    const [settings] = await tx
+      .select({ at: householdSettings.starterStaplesOfferedAt })
+      .from(householdSettings)
+      .where(eq(householdSettings.householdId, householdId));
+    const foods = await tx
+      .select({ id: food.id, name: food.name })
+      .from(food)
+      .where(
+        and(
+          eq(food.householdId, householdId),
+          eq(food.alwaysHave, false),
+          inArray(food.normalizedName, [...STARTER_STAPLES]),
+        ),
+      )
+      .orderBy(asc(food.normalizedName), asc(food.id));
+    return { offered: settings?.at != null, foods };
+  });
+}
+
+// The cook's answer to the starter offer: mark the foods they kept ticked (none when they said
+// no), and record that the offer was made so it is not made again. Ids outside the starter set,
+// or another household's, are ignored.
+export async function answerStarterStaples(householdId: string, foodIds: string[]): Promise<void> {
+  return withHousehold(householdId, async (tx) => {
+    if (foodIds.length > 0) {
+      await tx
+        .update(food)
+        .set({ alwaysHave: true })
+        .where(
+          and(
+            eq(food.householdId, householdId),
+            inArray(food.id, foodIds),
+            inArray(food.normalizedName, [...STARTER_STAPLES]),
+          ),
+        );
+    }
+    await tx
+      .insert(householdSettings)
+      .values({ householdId, starterStaplesOfferedAt: sql`now()` })
+      .onConflictDoUpdate({
+        target: householdSettings.householdId,
+        set: { starterStaplesOfferedAt: sql`now()` },
+      });
   });
 }

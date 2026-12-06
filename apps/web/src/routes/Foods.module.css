@@ -91,6 +91,15 @@
   flex: 1;
 }
 
+.alwaysHave {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
 .textButton {
   background: none;
   border: 1px solid var(--color-border);
