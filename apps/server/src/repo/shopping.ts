@@ -177,7 +177,7 @@ export interface Candidate {
   name: string;
   quantity: number | null;
   unit: string | null;
-  note: string | null;
+  // No note: "peeled and cut in half" is how to prepare it, not what to buy (D77).
   department: string | null;
   sourceRecipeId: string;
 }
@@ -241,7 +241,6 @@ async function recipeCandidates(
       quantity: recipeIngredient.quantity,
       quantityHigh: recipeIngredient.quantityHigh,
       unit: recipeIngredient.unit,
-      note: recipeIngredient.note,
       rawText: recipeIngredient.rawText,
       scalingMode: recipeIngredient.scalingModeValue,
       linkedRecipeId: recipeIngredient.linkedRecipeId,
@@ -296,7 +295,6 @@ async function recipeCandidates(
       name: ing.foodName ?? ing.rawText,
       quantity: scale({ quantity, mode }, servingsChange),
       unit: ing.unit,
-      note: ing.note,
       department: ing.department,
       sourceRecipeId: recipeRow.id,
     });
@@ -395,7 +393,7 @@ export async function addCandidatesTx(
       name: candidate.name,
       quantity: candidate.quantity == null ? null : String(candidate.quantity),
       unit: candidate.unit,
-      note: candidate.note,
+      note: null,
       department: candidate.department,
       checked: false,
       source: 'recipe',
