@@ -20,7 +20,9 @@ beforeEach(() => {
     onSuccess = opts.onSuccess;
     return { mutate, isPending: false, isError: false };
   });
-  (trpc.useUtils as unknown as Mock).mockReturnValue({ plan: { week: { invalidate: vi.fn() } } });
+  (trpc.useUtils as unknown as Mock).mockReturnValue({
+    plan: { week: { invalidate: vi.fn() }, toBuild: { invalidate: vi.fn() } },
+  });
 });
 afterEach(cleanup);
 

@@ -85,7 +85,8 @@ async function seed(page: Page) {
       servings: 4,
     });
   }
-  await trpc(page, 'plan.buildList', { start: isoDay(first) });
+  // The demo's dinners start on the first day of the week, so that day stands in for today (D76).
+  await trpc(page, 'plan.buildList', { today: isoDay(first) });
 
   const { items } = await trpc<{ items: { id: string; name: string }[] }>(
     page,

@@ -130,7 +130,11 @@ describe('plan repository: build shopping list', () => {
     await addEntry(a, { date: '2026-09-21', meal: 'dinner', recipeId: soup.id, servings: 4 });
     await addEntry(a, { date: '2026-09-22', meal: 'dinner', recipeId: pilaf.id, servings: 2 });
 
-    expect(await buildListFromToday(a, '2026-09-20')).toEqual({ added: 2, runningLow: 0, skipped: 0 });
+    expect(await buildListFromToday(a, '2026-09-20')).toEqual({
+      added: 2,
+      runningLow: 0,
+      skipped: 0,
+    });
 
     const { items } = await getActiveList(a);
     // Soup at 4 of 2 servings gives 2 cups; pilaf at 2 of 4 gives 1. One merged row.
@@ -152,11 +156,19 @@ describe('plan repository: build shopping list', () => {
     });
     await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 1 });
     await buildListFromToday(a, '2026-09-20');
-    expect(await buildListFromToday(a, '2026-09-20')).toEqual({ added: 0, runningLow: 0, skipped: 0 });
+    expect(await buildListFromToday(a, '2026-09-20')).toEqual({
+      added: 0,
+      runningLow: 0,
+      skipped: 0,
+    });
     expect((await getActiveList(a)).items.find((i) => i.name === 'rice')?.quantity).toBe(1);
 
     await addEntry(a, { date: '2026-09-24', meal: 'lunch', recipeId: soup.id, servings: 2 });
-    expect(await buildListFromToday(a, '2026-09-20')).toEqual({ added: 1, runningLow: 0, skipped: 0 });
+    expect(await buildListFromToday(a, '2026-09-20')).toEqual({
+      added: 1,
+      runningLow: 0,
+      skipped: 0,
+    });
     expect((await getActiveList(a)).items.find((i) => i.name === 'rice')?.quantity).toBe(3);
   });
 
@@ -172,7 +184,11 @@ describe('plan repository: build shopping list', () => {
 
     const moved = await updateEntry(a, e.id, { date: '2026-09-25', meal: 'lunch' });
     expect(moved).toMatchObject({ date: '2026-09-25', meal: 'lunch', onList: true });
-    expect(await buildListFromToday(a, '2026-09-20')).toEqual({ added: 0, runningLow: 0, skipped: 0 });
+    expect(await buildListFromToday(a, '2026-09-20')).toEqual({
+      added: 0,
+      runningLow: 0,
+      skipped: 0,
+    });
     expect((await getActiveList(a)).items.find((i) => i.name === 'rice')?.quantity).toBe(1);
   });
 
@@ -192,13 +208,29 @@ describe('plan repository: build shopping list', () => {
     expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 1 });
   });
 
+  it('counts skipped meals back exactly a week, and never ones already on the list', async () => {
+    const a = await createHousehold();
+    const soup = await createRecipe(a, { title: 'Soup', ingredientLines: ['1 cup rice'] });
+    // Seven days before Wednesday is counted; eight is not.
+    await addEntry(a, { date: '2026-09-16', meal: 'dinner', recipeId: soup.id, servings: 1 });
+    await addEntry(a, { date: '2026-09-15', meal: 'dinner', recipeId: soup.id, servings: 1 });
+    expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 1 });
+    // Built on the day it was planned, so it is on the list: not skipped any more.
+    await buildListFromToday(a, '2026-09-16');
+    expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 0 });
+  });
+
   it("does not build another household's entries", async () => {
     await liftHouseholdCap();
     const a = await createHousehold();
     const b = await createHousehold();
     const theirs = await createRecipe(b, { title: 'Theirs', ingredientLines: ['1 cup rice'] });
     await addEntry(b, { date: WED, meal: 'dinner', recipeId: theirs.id, servings: 1 });
-    expect(await buildListFromToday(a, '2026-09-20')).toEqual({ added: 0, runningLow: 0, skipped: 0 });
+    expect(await buildListFromToday(a, '2026-09-20')).toEqual({
+      added: 0,
+      runningLow: 0,
+      skipped: 0,
+    });
     expect((await getWeek(b, WED)).entries[0]!.onList).toBe(false);
   });
 });

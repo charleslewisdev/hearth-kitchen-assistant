@@ -192,13 +192,16 @@ describe('Plan', () => {
     expect(builtMessage({ added: 2, runningLow: 0, skipped: 1 })).toBe(
       'Added 2 meals to your list. Left off 1 earlier meal from the past week.',
     );
+    expect(builtMessage({ added: 0, runningLow: 1, skipped: 3 })).toBe(
+      'Added 1 thing you were low on to your list. Left off 3 earlier meals from the past week.',
+    );
   });
 
   it('builds with no new meals when something is running low (D65)', () => {
     mockWeek([entry({ onList: true })]);
     useList.mockReturnValue({ data: { runningLow: [{ foodId: 'f1', name: 'salt' }] } });
-    renderPlan();
     useToBuild.mockReturnValue({ data: { toAdd: 0, skipped: 0 } });
+    renderPlan();
     fireEvent.click(screen.getByRole('button', { name: /Build shopping list/ }));
     expect(buildMutate).toHaveBeenCalledWith({ today: localToday() });
   });

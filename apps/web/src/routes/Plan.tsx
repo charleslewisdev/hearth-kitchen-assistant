@@ -62,7 +62,11 @@ export function Plan() {
   // A planned meal being logged as cooked, and the last one that was, for the status line.
   const [logging, setLogging] = useState<Entry | null>(null);
   const [logged, setLogged] = useState<string | null>(null);
-  const [built, setBuilt] = useState<{ added: number; runningLow: number } | null>(null);
+  const [built, setBuilt] = useState<{
+    added: number;
+    runningLow: number;
+    skipped: number;
+  } | null>(null);
   // The starter staples panel, open after Build shopping list was tapped on a first build (D65).
   const [offering, setOffering] = useState(false);
 
@@ -148,7 +152,8 @@ export function Plan() {
 
   const { start } = week.data;
   const entries: Entry[] = week.data.entries;
-  const pending = toBuild.data?.toAdd ?? 0;
+  // Until the count loads, or if it cannot, the week on screen still says whether there is work.
+  const pending = toBuild.data?.toAdd ?? entries.filter((e) => !e.onList && e.date >= today).length;
   // Foods marked Running low go on with the next build, even when no meal is new (D65).
   // `?.` twice: a list kept on this phone from before Running low existed has no such field.
   const runningLow = list.data?.runningLow?.length ?? 0;
@@ -159,7 +164,7 @@ export function Plan() {
     // Asked once per household, and only when it has any of the starter foods to mark. Build waits
     // for the question to load; if it could not, the build goes ahead and the offer waits.
     if (starter.data && !starter.data.offered && starter.data.foods.length > 0) setOffering(true);
-    else build.mutate({ today });
+    else build.mutate({ today: localToday() });
   }
   const days = weekDates(start);
 
@@ -249,7 +254,7 @@ export function Plan() {
             onAnswered={() => {
               setOffering(false);
               void utils.food.starterStaples.invalidate();
-              build.mutate({ today });
+              build.mutate({ today: localToday() });
             }}
           />
         )}
