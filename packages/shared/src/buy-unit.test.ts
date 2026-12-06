@@ -33,6 +33,19 @@ describe('inBuyUnits (D77)', () => {
 });
 
 describe('defaultBuyUnit', () => {
+  it.each([
+    ['garlic', 'head'],
+    ['Eggs', 'dozen'],
+    ['Fresh Parsley', 'bunch'],
+    ['parsley', 'bunch'],
+    ['cilantro', 'bunch'],
+    ['fresh cilantro', 'bunch'],
+    ['butter', 'package'],
+    ['Unsalted Butter', 'package'],
+  ])('suggests a buy unit for %j', (name, unit) => {
+    expect(defaultBuyUnit(name)?.unit).toBe(unit);
+  });
+
   it('knows a few foods by their normalized name', () => {
     expect(defaultBuyUnit('Eggs')).toEqual(dozen);
     expect(defaultBuyUnit('flour')).toBeNull();

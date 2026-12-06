@@ -169,6 +169,42 @@ describe('Foods', () => {
     });
   });
 
+  it('marks Hearth’s suggestion as unsaved, and keeps a unit from being measured in itself', () => {
+    const save = vi.fn();
+    (trpc.food.setBuyUnit.useMutation as unknown as Mock).mockReturnValue({
+      mutate: save,
+      isPending: false,
+      isError: false,
+    });
+    (trpc.food.all.useQuery as unknown as Mock).mockReturnValue({
+      data: [
+        {
+          id: 'f9',
+          name: 'eggs',
+          normalizedName: 'egg',
+          department: 'Dairy',
+          alwaysHave: false,
+          needNext: false,
+          buyUnit: null,
+          uses: 2,
+        },
+      ],
+      isLoading: false,
+      isError: false,
+    });
+    render(<Foods />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByLabelText('Buy it by')).toHaveValue('dozen');
+    expect(screen.getByText('Suggested by Hearth. Save to use it.')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Measured in'), { target: { value: 'jar' } });
+    fireEvent.change(screen.getByLabelText('Buy it by'), { target: { value: 'jar' } });
+    expect(screen.getByLabelText('Measured in')).toHaveValue('');
+
+    fireEvent.change(screen.getByLabelText('One jar holds'), { target: { value: '20000' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
   it('filters by name', () => {
     render(<Foods />);
     fireEvent.change(screen.getByLabelText('Find a food'), { target: { value: 'scal' } });

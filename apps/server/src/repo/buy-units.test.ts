@@ -5,7 +5,9 @@ import { createHousehold, liftHouseholdCap } from '../../test/factories';
 import { food } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe } from './recipes';
-import { listFoods, setBuyUnit } from './foods';
+import { listFoods, mergeFoods, setBuyUnit } from './foods';
+import { appRouter } from '../trpc/routers/index';
+import { testContext } from '../../test/trpc';
 import { addManualItem, addRecipeToList, getActiveList } from './shopping';
 
 async function foodNamed(householdId: string, name: string) {
@@ -54,6 +56,40 @@ describe('buy units (D77)', () => {
     await setBuyUnit(a, rice.id, { unit: 'bag', size: 10, of: 'cup' });
     expect((await foodNamed(a, 'rice')).buyUnit).toEqual({ unit: 'bag', size: 10, of: 'cup' });
     await setBuyUnit(a, rice.id, null);
+    expect((await foodNamed(a, 'rice')).buyUnit).toBeNull();
+  });
+
+  it('keeps a buy unit through a merge into a food with none', async () => {
+    const a = await createHousehold();
+    await createRecipe(a, {
+      title: 'Two',
+      servings: 1,
+      ingredientLines: ['1 cup rice', '1 cup basmati rice'],
+    });
+    const rice = await foodNamed(a, 'rice');
+    const basmati = await foodNamed(a, 'basmati rice');
+    await setBuyUnit(a, basmati.id, { unit: 'bag', size: 10, of: 'cup' });
+    await mergeFoods(a, basmati.id, rice.id);
+    expect((await foodNamed(a, 'rice')).buyUnit).toEqual({ unit: 'bag', size: 10, of: 'cup' });
+  });
+
+  it('refuses a buy unit with no size, measured in itself, or out of range, at the router', async () => {
+    const a = await createHousehold();
+    await createRecipe(a, { title: 'Rice', servings: 1, ingredientLines: ['1 cup rice'] });
+    const rice = await foodNamed(a, 'rice');
+    const caller = appRouter.createCaller(
+      testContext({ householdId: a, session: { userId: 'u' } as never }),
+    );
+    for (const buyUnit of [
+      { unit: 'bag', size: 0, of: 'cup' },
+      { unit: 'bag', size: 10_001, of: 'cup' },
+      { unit: 'jar', size: 2, of: 'jar' },
+      { unit: 'cup', size: 2, of: null },
+    ]) {
+      await expect(
+        caller.food.setBuyUnit({ id: rice.id, buyUnit: buyUnit as never }),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    }
     expect((await foodNamed(a, 'rice')).buyUnit).toBeNull();
   });
 

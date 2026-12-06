@@ -214,13 +214,18 @@ export async function mergeFoods(
     const from = await ownFood(tx, householdId, fromId);
     const into = await ownFood(tx, householdId, intoId);
     // Either food's marks carry over: a staple stays a staple, and running low stays on the
-    // next build.
-    if ((from.alwaysHave && !into.alwaysHave) || (from.needNext && !into.needNext)) {
+    // next build;
+    // and a buy unit carries over when the food kept has none of its own (D77).
+    const takeBuyUnit = into.buyUnit === null && from.buyUnit !== null;
+    if ((from.alwaysHave && !into.alwaysHave) || (from.needNext && !into.needNext) || takeBuyUnit) {
       await tx
         .update(food)
         .set({
           alwaysHave: from.alwaysHave || into.alwaysHave,
           needNext: from.needNext || into.needNext,
+          ...(takeBuyUnit
+            ? { buyUnit: from.buyUnit, buyUnitSize: from.buyUnitSize, buyUnitOf: from.buyUnitOf }
+            : {}),
         })
         .where(and(eq(food.householdId, householdId), eq(food.id, intoId)));
     }

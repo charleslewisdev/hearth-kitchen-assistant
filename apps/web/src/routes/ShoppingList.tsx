@@ -737,6 +737,7 @@ function ItemRow({
         <AmountEditor
           name={item.name}
           initial={amountLabel(editingFrom.quantity, editingFrom.unit)}
+          shownAs={stored !== amount ? amount : null}
           onSave={(text) => {
             setEditingFrom(null);
             onSetAmount(text, editingFrom);
@@ -755,11 +756,14 @@ function ItemRow({
 function AmountEditor({
   name,
   initial,
+  shownAs,
   onSave,
   onClose,
 }: {
   name: string;
   initial: string;
+  /** What the list shows instead, in the food's buy unit, when that differs (D77). */
+  shownAs: string | null;
   onSave: (text: string) => void;
   onClose: () => void;
 }) {
@@ -822,7 +826,9 @@ function AmountEditor({
       >
         {invalid
           ? 'Type an amount and unit only, like 3, 1 ½ lb or 12 oz.'
-          : 'Like 3, 1 ½ lb or 12 oz. Leave it empty for no amount.'}
+          : shownAs
+            ? `In the recipe’s units; the list shows it as ${shownAs}. Like 3, 1 ½ lb or 12 oz.`
+            : 'Like 3, 1 ½ lb or 12 oz. Leave it empty for no amount.'}
       </p>
     </form>
   );

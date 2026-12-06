@@ -67,6 +67,8 @@ export const foodRouter = router({
             size: z.number().positive().max(10_000),
             of: z.enum(CANONICAL_UNITS).nullable(),
           })
+          // "A jar holds 3 jars" says nothing the list could show.
+          .refine((b) => b.of !== b.unit, { message: 'A buy unit cannot be measured in itself' })
           .nullable(),
       }),
     )

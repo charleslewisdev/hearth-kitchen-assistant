@@ -281,6 +281,9 @@ function FoodEditor({
   );
 }
 
+/** The largest size the server takes for a buy unit. */
+const MAX_BUY_SIZE = 10_000;
+
 /** The select's value for "whole ones": a dozen eggs is 12 eggs, not 12 of a unit. */
 const WHOLE = '';
 
@@ -289,13 +292,43 @@ const WHOLE = '';
  * from the household's setting, or from Hearth's suggestion for a well-known food.
  */
 function BuyUnitEditor({ food, onChange }: { food: Food; onChange: () => void }) {
-  const start = food.buyUnit ?? defaultBuyUnit(food.name);
+  // Hearth's suggestion for a well-known food, until the cook saves something.
+  const suggested = food.buyUnit === null ? defaultBuyUnit(food.name) : null;
+  const start = food.buyUnit ?? suggested;
   const [unit, setUnit] = useState(start?.unit ?? '');
   const [size, setSize] = useState(start ? String(start.size) : '');
   const [of, setOf] = useState(start?.of ?? WHOLE);
-  const save = trpc.food.setBuyUnit.useMutation({ onSuccess: onChange });
+  const [saved, setSaved] = useState(false);
+  const save = trpc.food.setBuyUnit.useMutation({
+    onSuccess: () => {
+      setSaved(true);
+      onChange();
+    },
+  });
+  // Any change after a save is unsaved again.
+  const edit =
+    <T,>(set: (v: T) => void) =>
+    (v: T) => {
+      setSaved(false);
+      set(v);
+    };
+  // "A jar holds 1 jar" says nothing: picking the unit it is measured in clears that.
+  const pickUnit = edit((u: string) => {
+    setUnit(u);
+    if (of === u) setOf(WHOLE);
+  });
   const sizeNumber = Number(size);
-  const valid = unit === '' || (Number.isFinite(sizeNumber) && sizeNumber > 0);
+  const valid =
+    unit === '' || (Number.isFinite(sizeNumber) && sizeNumber > 0 && sizeNumber <= MAX_BUY_SIZE);
+  const note = save.isError
+    ? null
+    : !valid
+      ? `Say how much one ${unit} holds, up to ${MAX_BUY_SIZE.toLocaleString()}.`
+      : saved
+        ? 'Saved. The list shows amounts this way now.'
+        : suggested
+          ? 'Suggested by Hearth. Save to use it.'
+          : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -314,10 +347,10 @@ function BuyUnitEditor({ food, onChange }: { food: Food; onChange: () => void })
   }
 
   return (
-    <form className={styles.editRow} onSubmit={submit}>
+    <form className={`${styles.editRow} ${styles.buyUnitRow}`} onSubmit={submit}>
       <label className={styles.editLabel}>
         Buy it by
-        <select value={unit} onChange={(e) => setUnit(e.target.value)}>
+        <select value={unit} onChange={(e) => pickUnit(e.target.value)}>
           <option value="">The recipe’s units</option>
           {BUY_UNITS.map((u) => (
             <option key={u} value={u}>
@@ -334,14 +367,17 @@ function BuyUnitEditor({ food, onChange }: { food: Food; onChange: () => void })
               type="number"
               inputMode="decimal"
               min="0"
+              max={MAX_BUY_SIZE}
               step="any"
               value={size}
-              onChange={(e) => setSize(e.target.value)}
+              onChange={(e) => edit(setSize)(e.target.value)}
+              placeholder="e.g. 10"
               aria-invalid={!valid}
             />
           </label>
           <label className={styles.editLabel}>
-            <select value={of} onChange={(e) => setOf(e.target.value)} aria-label="Measured in">
+            Measured in
+            <select value={of} onChange={(e) => edit(setOf)(e.target.value)}>
               <option value={WHOLE}>whole ones</option>
               {CANONICAL_UNITS.filter((u) => u !== unit).map((u) => (
                 <option key={u} value={u}>
@@ -355,6 +391,11 @@ function BuyUnitEditor({ food, onChange }: { food: Food; onChange: () => void })
       <button type="submit" className={styles.button} disabled={!valid || save.isPending}>
         Save
       </button>
+      {note && (
+        <p className={styles.buyUnitNote} role="status">
+          {note}
+        </p>
+      )}
       {save.isError && (
         <p className={styles.error} role="alert">
           Couldn’t save that. Please try again.
