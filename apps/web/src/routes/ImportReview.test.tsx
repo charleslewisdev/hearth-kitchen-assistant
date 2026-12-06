@@ -78,6 +78,28 @@ const renderReview = (draft: RecipeDraft = makeDraft(), onCancel = vi.fn()) =>
   );
 
 describe('an amount OCR could not read', () => {
+  it('asks how many a recipe serves when the page did not say, before it saves (#45)', async () => {
+    renderReview(makeDraft({ servings: { value: 1, confidence: 'low', raw: null } }));
+    const box = screen.getByLabelText('Servings');
+    expect(box).toHaveValue(null);
+    expect(screen.getByRole('button', { name: /save recipe/i })).toBeDisabled();
+    expect(screen.getByText('Say how many this serves to save it.')).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: '4' } });
+    fireEvent.click(screen.getByRole('button', { name: /save recipe/i }));
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(mutateAsync.mock.calls[0]?.[0]).toMatchObject({ servings: 4 });
+  });
+
+  it('fills in a yield the page stated, and holds Save while the box is cleared', () => {
+    renderReview();
+    const box = screen.getByLabelText('Servings');
+    expect(box).toHaveValue(10);
+    fireEvent.change(box, { target: { value: '' } });
+    expect(screen.getByRole('button', { name: /save recipe/i })).toBeDisabled();
+    fireEvent.change(box, { target: { value: '0' } });
+    expect(screen.getByRole('button', { name: /save recipe/i })).toBeDisabled();
+  });
+
   it('marks the line whose amount was guessed, and only that line', () => {
     renderReview(makeDraft({ amountsToCheck: ['1 cup sugar'] }));
     const marks = screen.getAllByText(/check the amount against the page/i);
