@@ -60,6 +60,23 @@ function shownAmount(item: Pick<Item, 'quantity' | 'unit' | 'buyUnit'>): string 
     : amountLabel(item.quantity, item.unit);
 }
 
+/**
+ * A line's recipe shares, one entry per recipe with its amounts joined ("1 cup + 2 tbsp"). They
+ * say what each recipe needs, in its own units, which a hand edit of the line does not change.
+ */
+function byRecipe(
+  shares: NonNullable<Item['shares']>,
+): Array<{ recipeId: string; title: string; amounts: string }> {
+  const out: Array<{ recipeId: string; title: string; amounts: string[] }> = [];
+  for (const share of shares) {
+    let entry = out.find((e) => e.recipeId === share.recipeId);
+    if (!entry) out.push((entry = { recipeId: share.recipeId, title: share.title, amounts: [] }));
+    const amount = amountLabel(share.quantity, share.unit);
+    if (amount) entry.amounts.push(amount);
+  }
+  return out.map((e) => ({ ...e, amounts: e.amounts.join(' + ') }));
+}
+
 /** What an amount edit sends: the text typed, and the amount the item had when the edit began. */
 type AmountEdit = {
   itemId: string;
@@ -715,15 +732,17 @@ function ItemRow({
       {hasMenu && menuOpen && (
         <div className={styles.menu}>
           {shares.length > 0 && (
-            <p className={styles.shares}>
-              For{' '}
-              {shares
-                .map((s) => {
-                  const amount = amountLabel(s.quantity, s.unit);
-                  return amount ? `${s.title} (${amount})` : s.title;
-                })
-                .join(', ')}
-            </p>
+            <div className={styles.shares}>
+              <p className={styles.sharesTitle}>Needed for</p>
+              <ul className={styles.sharesList}>
+                {byRecipe(shares).map(({ recipeId, title, amounts }) => (
+                  <li key={recipeId}>
+                    {title}
+                    {amounts && ` (${amounts})`}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
           {food && (
             <button

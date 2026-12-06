@@ -215,8 +215,9 @@ async function sharesTx(
     const same = list.find((s) => s.recipeId === row.recipeId && s.unit === row.unit);
     const quantity = row.quantity === null ? null : Number(row.quantity);
     if (!same) list.push({ recipeId: row.recipeId, title: row.title, quantity, unit: row.unit });
-    else if (same.quantity !== null && quantity !== null) {
-      same.quantity = Math.round((same.quantity + quantity) * 1000) / 1000;
+    else if (quantity !== null) {
+      // "To taste" first and an amount later: the amount is what the recipe needs.
+      same.quantity = Math.round(((same.quantity ?? 0) + quantity) * 1000) / 1000;
     }
   }
   for (const [id, list] of byItem) {
@@ -565,10 +566,12 @@ export async function subtractFromListTx(
         .update(shoppingListItem)
         .set({ quantity: String(rest) })
         .where(where);
+      // In the recipe's own unit, the one its share was added in, so the two net out even when
+      // the line has since merged into another unit (a tbsp recipe on a cup line).
       await recordShareTx(tx, householdId, row.id, {
         sourceRecipeId: recipeId,
-        quantity: -take,
-        unit: row.unit,
+        quantity: -Math.round((take / toRow) * 1000) / 1000,
+        unit,
       });
     }
     left -= take / toRow;
