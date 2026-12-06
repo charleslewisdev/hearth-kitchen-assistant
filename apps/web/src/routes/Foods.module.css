@@ -201,9 +201,27 @@
   justify-content: space-between;
 }
 
+.suggestionText {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.brands summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+
 .brandList li {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   justify-content: space-between;
+}
+
+.brandName {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

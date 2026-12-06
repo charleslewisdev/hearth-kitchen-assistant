@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  BRANDS,
   BUY_UNITS,
   CANONICAL_UNITS,
   DEPARTMENTS,
@@ -95,6 +96,7 @@ export function Foods() {
         </button>
       )}
       <MergeSuggestions onChange={refresh} />
+      <Brands />
       <input
         className={styles.search}
         type="search"
@@ -160,7 +162,6 @@ export function Foods() {
         ))}
       </ul>
       {shown.length === 0 && <p className={styles.status}>No foods match.</p>}
-      <Brands />
     </section>
   );
 }
@@ -407,55 +408,130 @@ function BuyUnitEditor({ food, onChange }: { food: Food; onChange: () => void })
   );
 }
 
+/** How many suggestions show before "Show all", so the food list stays in reach on a phone. */
+const SUGGESTIONS_SHOWN = 3;
+
 /**
- * Foods that look like one food once brand and descriptors are set aside (D77), each with Merge
- * or "Not the same". A pair dismissed here is not suggested again.
+ * Foods that look like one food once brand and descriptors are set aside (D78), each with
+ * Merge (confirmed, since a merge cannot be undone) or "Not the same", which is remembered.
  */
 function MergeSuggestions({ onChange }: { onChange: () => void }) {
   const utils = trpc.useUtils();
   const suggestions = trpc.food.mergeSuggestions.useQuery();
-  const done = () => {
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const done = (message: string) => () => {
+    setStatus(message);
+    setConfirming(null);
     void utils.food.mergeSuggestions.invalidate();
     onChange();
   };
-  const merge = trpc.food.merge.useMutation({ onSuccess: done });
-  const dismiss = trpc.food.dismissMerge.useMutation({ onSuccess: done });
+  const merge = trpc.food.merge.useMutation();
+  const dismiss = trpc.food.dismissMerge.useMutation();
   const list = suggestions.data ?? [];
-  if (list.length === 0) return null;
+  if (list.length === 0 && status === null) return null;
+  const shown = showAll ? list : list.slice(0, SUGGESTIONS_SHOWN);
   const busy = merge.isPending || dismiss.isPending;
   return (
     <section className={styles.suggestions} aria-labelledby="merge-suggestions">
       <h2 id="merge-suggestions" className={styles.sectionTitle}>
         Looks like one food
       </h2>
+      {list.length > 0 && (
+        <p className={styles.lead}>The same food under a brand, size or “organic”, say.</p>
+      )}
+      {status && (
+        <p className={styles.status} role="status">
+          {status}
+        </p>
+      )}
       <ul className={styles.suggestionList}>
-        {list.map(({ from, into }) => (
-          <li key={`${from.id}:${into.id}`} className={styles.suggestion}>
-            <span>
-              Merge <strong>{from.name}</strong> into <strong>{into.name}</strong>?
-            </span>
-            <span className={styles.rowControls}>
-              <button
-                type="button"
-                className={styles.button}
-                disabled={busy}
-                onClick={() => merge.mutate({ fromId: from.id, intoId: into.id })}
-              >
-                Merge
-              </button>
-              <button
-                type="button"
-                className={styles.textButton}
-                disabled={busy}
-                onClick={() => dismiss.mutate({ fromId: from.id, intoId: into.id })}
-                aria-label={`${from.name} and ${into.name} are not the same`}
-              >
-                Not the same
-              </button>
-            </span>
-          </li>
-        ))}
+        {shown.map(({ from, into }) => {
+          const key = `${from.id}:${into.id}`;
+          return (
+            <li key={key} className={styles.suggestion}>
+              <span className={styles.suggestionText}>
+                {confirming === key ? (
+                  <>
+                    Recipes and lists that use <strong>{from.name}</strong> will use{' '}
+                    <strong>{into.name}</strong>. This can’t be undone.
+                  </>
+                ) : (
+                  <>
+                    Merge <strong>{from.name}</strong> into <strong>{into.name}</strong>?
+                  </>
+                )}
+              </span>
+              <span className={styles.rowControls}>
+                {confirming === key ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.button}
+                      disabled={busy}
+                      onClick={() =>
+                        merge.mutate(
+                          { fromId: from.id, intoId: into.id },
+                          { onSuccess: done(`Merged ${from.name} into ${into.name}.`) },
+                        )
+                      }
+                    >
+                      {merge.isPending ? 'Merging…' : 'Merge them'}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.textButton}
+                      disabled={busy}
+                      onClick={() => setConfirming(null)}
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.button}
+                      disabled={busy}
+                      onClick={() => {
+                        setStatus(null);
+                        setConfirming(key);
+                      }}
+                      aria-label={`Merge ${from.name} into ${into.name}`}
+                    >
+                      Merge
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.textButton}
+                      disabled={busy}
+                      onClick={() =>
+                        dismiss.mutate(
+                          { fromId: from.id, intoId: into.id },
+                          {
+                            onSuccess: done(
+                              `Hearth won’t suggest merging ${from.name} into ${into.name} again.`,
+                            ),
+                          },
+                        )
+                      }
+                      aria-label={`Not the same: ${from.name} and ${into.name}`}
+                    >
+                      Not the same
+                    </button>
+                  </>
+                )}
+              </span>
+            </li>
+          );
+        })}
       </ul>
+      {list.length > SUGGESTIONS_SHOWN && (
+        <button type="button" className={styles.textButton} onClick={() => setShowAll((v) => !v)}>
+          {showAll ? 'Show fewer' : `Show all ${list.length}`}
+        </button>
+      )}
       {(merge.isError || dismiss.isError) && (
         <p className={styles.error} role="alert">
           Couldn’t save that. Please try again.
@@ -465,7 +541,10 @@ function MergeSuggestions({ onChange }: { onChange: () => void }) {
   );
 }
 
-/** The household's own brand names, which Hearth keeps out of food names (D77). */
+/**
+ * The household's own brand names, which Hearth keeps out of food names (D78). Folded away near
+ * the top: rarely needed, but findable without scrolling past every food.
+ */
 function Brands() {
   const utils = trpc.useUtils();
   const brands = trpc.food.brands.useQuery();
@@ -473,33 +552,58 @@ function Brands() {
   const add = trpc.food.addBrand.useMutation({ onSuccess: refresh });
   const remove = trpc.food.removeBrand.useMutation({ onSuccess: refresh });
   const [name, setName] = useState('');
+  const [status, setStatus] = useState<string | null>(null);
+  const own = brands.data ?? [];
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    const value = name.trim();
+    const value = name.trim().replace(/\s{1,100}/g, ' ');
     if (!value) return;
-    add.mutate({ name: value }, { onSuccess: () => setName('') });
+    const lower = value.toLowerCase();
+    if (BRANDS.includes(lower)) {
+      setStatus(`Hearth already knows ${value}.`);
+      return;
+    }
+    if (own.some((b) => b.name.toLowerCase() === lower)) {
+      setStatus(`${value} is already on your list.`);
+      return;
+    }
+    add.mutate(
+      { name: value },
+      {
+        onSuccess: () => {
+          setName('');
+          setStatus(`Added ${value}.`);
+        },
+      },
+    );
   }
 
   return (
-    <section className={styles.brands} aria-labelledby="brand-names">
-      <h2 id="brand-names" className={styles.sectionTitle}>
-        Brand names
-      </h2>
+    <details className={styles.brands}>
+      <summary className={styles.sectionTitle}>
+        Brand names{own.length > 0 ? ` (${own.length})` : ''}
+      </summary>
       <p className={styles.lead}>
         A brand at the start of an ingredient goes in its note, so “Acme butter” is butter. Hearth
-        knows common brands; add the ones you buy. Recipes saved from now on use them.
+        knows common brands; add the ones you buy.
       </p>
-      {(brands.data ?? []).length > 0 && (
+      <p className={styles.lead}>
+        Recipes already saved keep their foods until you save them again.
+      </p>
+      {own.length > 0 && (
         <ul className={styles.brandList}>
-          {(brands.data ?? []).map((b) => (
+          {own.map((b) => (
             <li key={b.id}>
-              {b.name}
+              <span className={styles.brandName}>{b.name}</span>
               <button
                 type="button"
                 className={styles.textButton}
                 disabled={remove.isPending}
-                onClick={() => remove.mutate({ id: b.id })}
+                onClick={() => {
+                  setStatus(null);
+                  remove.mutate({ id: b.id });
+                }}
                 aria-label={`Remove ${b.name}`}
               >
                 Remove
@@ -511,17 +615,34 @@ function Brands() {
       <form className={styles.editRow} onSubmit={submit}>
         <label className={styles.editLabel}>
           Add a brand
-          <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} />
+          <input
+            value={name}
+            maxLength={60}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="words"
+            spellCheck={false}
+            enterKeyHint="done"
+            onChange={(e) => {
+              setStatus(null);
+              setName(e.target.value);
+            }}
+          />
         </label>
         <button type="submit" className={styles.button} disabled={!name.trim() || add.isPending}>
           Add
         </button>
       </form>
+      {status && (
+        <p className={styles.status} role="status">
+          {status}
+        </p>
+      )}
       {(add.isError || remove.isError) && (
         <p className={styles.error} role="alert">
           Couldn’t save that. Please try again.
         </p>
       )}
-    </section>
+    </details>
   );
 }

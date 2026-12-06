@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { router, protectedProcedure } from '../trpc';
-import { BUY_UNITS, CANONICAL_UNITS, DEPARTMENTS } from '@hearth/shared';
+import { BUY_UNITS, CANONICAL_UNITS, DEPARTMENTS, MAX_BRAND_WORDS } from '@hearth/shared';
 import {
   answerStarterStaples,
   deleteAllUnusedFoods,
@@ -76,17 +76,29 @@ export const foodRouter = router({
       }),
     )
     .mutation(({ ctx, input }) => setBuyUnit(ctx.householdId, input.id, input.buyUnit)),
-  // Foods that look like one food (D77), and "not the same" for a pair.
+  // Foods that look like one food (D78), and "not the same" for a pair.
   mergeSuggestions: protectedProcedure.query(({ ctx }) => mergeSuggestions(ctx.householdId)),
   dismissMerge: protectedProcedure
     .input(z.object({ fromId: z.string().uuid(), intoId: z.string().uuid() }))
     .mutation(({ ctx, input }) =>
       dismissMergeSuggestion(ctx.householdId, input.fromId, input.intoId),
     ),
-  // The household's own brand names, taken off the front of food names (D77).
+  // The household's own brand names, taken off the front of food names (D78).
   brands: protectedProcedure.query(({ ctx }) => listBrands(ctx.householdId)),
   addBrand: protectedProcedure
-    .input(z.object({ name: z.string().trim().min(1).max(60) }))
+    .input(
+      z.object({
+        name: z
+          .string()
+          .trim()
+          .min(1)
+          .max(60)
+          // Longer brands could never match the front of a food name.
+          .refine((n) => n.split(' ').filter((w) => w !== '').length <= MAX_BRAND_WORDS, {
+            message: 'A brand is at most three words',
+          }),
+      }),
+    )
     .mutation(({ ctx, input }) => addBrand(ctx.householdId, input.name)),
   removeBrand: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))

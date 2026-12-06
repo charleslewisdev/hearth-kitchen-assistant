@@ -212,7 +212,7 @@ describe('Foods', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
-  it('suggests merging foods that look alike, and remembers a no (D77)', () => {
+  it('suggests merging foods that look alike, and remembers a no (D78)', () => {
     const merge = vi.fn();
     const dismiss = vi.fn();
     (trpc.food.merge.useMutation as unknown as Mock).mockReturnValue({
@@ -234,12 +234,23 @@ describe('Foods', () => {
     render(<Foods />);
     const section = screen.getByRole('region', { name: 'Looks like one food' });
     expect(section).toHaveTextContent('Merge scallions into green onions?');
-    fireEvent.click(within(section).getByRole('button', { name: 'Merge' }));
-    expect(merge).toHaveBeenCalledWith({ fromId: 'f2', intoId: 'f1' });
+    // A merge can't be undone, so it says what happens and asks once more.
     fireEvent.click(
-      within(section).getByRole('button', { name: 'scallions and green onions are not the same' }),
+      within(section).getByRole('button', { name: 'Merge scallions into green onions' }),
     );
-    expect(dismiss).toHaveBeenCalledWith({ fromId: 'f2', intoId: 'f1' });
+    expect(merge).not.toHaveBeenCalled();
+    expect(section).toHaveTextContent('This can’t be undone.');
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Merge scallions into green onions' }),
+    );
+    fireEvent.click(within(section).getByRole('button', { name: 'Merge them' }));
+    expect(merge).toHaveBeenCalledWith({ fromId: 'f2', intoId: 'f1' }, expect.anything());
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Not the same: scallions and green onions' }),
+    );
+    expect(dismiss).toHaveBeenCalledWith({ fromId: 'f2', intoId: 'f1' }, expect.anything());
   });
 
   it('adds and removes the household’s brand names', () => {
@@ -262,6 +273,12 @@ describe('Foods', () => {
     fireEvent.change(screen.getByLabelText('Add a brand'), { target: { value: ' Hill Dairy ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     expect(add).toHaveBeenCalledWith({ name: 'Hill Dairy' }, expect.anything());
+    // One Hearth already knows is not added again, and says so.
+    add.mockClear();
+    fireEvent.change(screen.getByLabelText('Add a brand'), { target: { value: 'Kerrygold' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(add).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Hearth already knows Kerrygold.');
   });
 
   it('filters by name', () => {

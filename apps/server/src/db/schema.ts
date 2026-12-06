@@ -268,7 +268,7 @@ export const shoppingListItem = pgTable(
   (t) => ({ byList: index('shopping_list_item_list_idx').on(t.listId, t.position) }),
 );
 
-// A brand name a household buys, beyond the ones Hearth ships (`BRANDS`, D77): taken off the
+// A brand name a household buys, beyond the ones Hearth ships (`BRANDS`, D78): taken off the
 // front of a food's name into the note, so "Acme Farms milk" is milk.
 export const householdBrand = pgTable(
   'household_brand',
@@ -283,7 +283,7 @@ export const householdBrand = pgTable(
   }),
 );
 
-// A merge suggestion the cook said no to (D77): these two foods look alike but are not the same,
+// A merge suggestion the cook said no to (D78): these two foods look alike but are not the same,
 // so Hearth does not suggest folding `from` into `into` again. Goes with either food.
 export const foodMergeDismissal = pgTable(
   'food_merge_dismissal',

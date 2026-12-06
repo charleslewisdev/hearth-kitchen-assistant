@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
 import { createHousehold, liftHouseholdCap } from '../../test/factories';
-import { foodMergeDismissal, householdBrand } from '../db/schema';
+import { food, foodMergeDismissal, householdBrand } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe, getRecipe } from './recipes';
 import { dismissMergeSuggestion, listFoods, mergeFoods, mergeSuggestions } from './foods';
@@ -11,7 +11,7 @@ import { addManualItem } from './shopping';
 
 const names = async (h: string) => (await listFoods(h)).map((f) => f.normalizedName).sort();
 
-describe('food naming (D77)', () => {
+describe('food naming (D78)', () => {
   beforeEach(async () => {
     await resetDb();
   });
@@ -25,11 +25,17 @@ describe('food naming (D77)', () => {
         '6 pasture-raised eggs',
         '2 tbsp Kerrygold butter',
         '1 cup unsalted butter',
+        '1 tbsp Kerrygold organic butter',
       ],
     });
     expect(await names(a)).toEqual(['butter', 'egg', 'unsalted butter']);
     const recipe = await getRecipe(a, id);
-    expect(recipe!.ingredients.map((i) => i.note)).toEqual(['pasture-raised', 'Kerrygold', null]);
+    expect(recipe!.ingredients.map((i) => i.note)).toEqual([
+      'pasture-raised',
+      'Kerrygold',
+      null,
+      'Kerrygold, organic',
+    ]);
   });
 
   it('uses the household’s own brands, on recipes and typed staples', async () => {
@@ -50,14 +56,13 @@ describe('food naming (D77)', () => {
 
   it('suggests merging foods that look alike into the plainest, and not again once dismissed', async () => {
     const a = await createHousehold();
-    // Foods as an older parser named them, made through the typed-staple path's own names.
+    // Foods as the parser named them before this change, written straight to the table.
     await createRecipe(a, {
       title: 'One',
       servings: 1,
       ingredientLines: ['2 eggs', '1 cup egg whites'],
     });
     await withHousehold(a, async (tx) => {
-      const { food } = await import('../db/schema');
       await tx.insert(food).values([
         { householdId: a, name: 'pasture-raised eggs', normalizedName: 'pasture-raised egg' },
         { householdId: a, name: 'eggs, medium', normalizedName: 'eggs, medium' },
@@ -75,6 +80,25 @@ describe('food naming (D77)', () => {
     const pasture = (await mergeSuggestions(a)).map((s) => s.from.name);
     expect(pasture).toEqual(['pasture-raised eggs']);
 
+    // Said no to the other way round as well: still not offered.
+    const pastureEggs = (await mergeSuggestions(a))[0]!;
+    await dismissMergeSuggestion(a, pastureEggs.into.id, pastureEggs.from.id);
+    expect(await mergeSuggestions(a)).toEqual([]);
+    await expect(
+      dismissMergeSuggestion(a, pastureEggs.from.id, pastureEggs.from.id),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+
+  it('merges a suggestion away', async () => {
+    const a = await createHousehold();
+    await createRecipe(a, { title: 'One', servings: 1, ingredientLines: ['2 eggs'] });
+    await withHousehold(a, (tx) =>
+      tx.insert(food).values({
+        householdId: a,
+        name: 'pasture-raised eggs',
+        normalizedName: 'pasture-raised egg',
+      }),
+    );
     const left = (await mergeSuggestions(a))[0]!;
     await mergeFoods(a, left.from.id, left.into.id);
     expect(await mergeSuggestions(a)).toEqual([]);
@@ -92,6 +116,7 @@ describe('food naming (D77)', () => {
 
     await createRecipe(a, { title: 'One', servings: 1, ingredientLines: ['2 eggs', '1 cup milk'] });
     const [egg, milk] = await listFoods(a);
+    await dismissMergeSuggestion(a, egg!.id, milk!.id);
     await expect(dismissMergeSuggestion(b, egg!.id, milk!.id)).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
@@ -100,6 +125,15 @@ describe('food naming (D77)', () => {
       ...(await tx.select().from(foodMergeDismissal).where(eq(foodMergeDismissal.householdId, a))),
     ]);
     expect(raw).toEqual([]);
+    await expect(
+      withHousehold(b, (tx) =>
+        tx.insert(foodMergeDismissal).values({
+          householdId: a,
+          fromFoodId: milk!.id,
+          intoFoodId: egg!.id,
+        }),
+      ),
+    ).rejects.toThrow();
     // A brand from B never touches A's names.
     await addBrand(b, 'Hill Dairy');
     await createRecipe(a, {

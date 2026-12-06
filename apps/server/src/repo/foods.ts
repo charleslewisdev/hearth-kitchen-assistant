@@ -413,7 +413,7 @@ export interface MergeSuggestion {
 }
 
 // Foods that look like one food once brand, descriptors and how it was raised are set aside
-// (D77), each offered for folding into the plainest of its group: the one already named as the
+// (D78), each offered for folding into the plainest of its group: the one already named as the
 // group is, else the one most recipe lines use. A pair the cook said no to is not offered again.
 export async function mergeSuggestions(householdId: string): Promise<MergeSuggestion[]> {
   return withHousehold(householdId, async (tx) => {
@@ -459,7 +459,14 @@ export async function mergeSuggestions(householdId: string): Promise<MergeSugges
           x.id.localeCompare(y.id),
       )[0]!;
       for (const from of group) {
-        if (from.id === into.id || dismissed.has(`${from.id}:${into.id}`)) continue;
+        // Either way round: "not the same" is about the pair, whichever is plainer later.
+        if (
+          from.id === into.id ||
+          dismissed.has(`${from.id}:${into.id}`) ||
+          dismissed.has(`${into.id}:${from.id}`)
+        ) {
+          continue;
+        }
         suggestions.push({
           from: { id: from.id, name: from.name, uses: from.uses },
           into: { id: into.id, name: into.name, uses: into.uses },
@@ -476,6 +483,9 @@ export async function dismissMergeSuggestion(
   fromId: string,
   intoId: string,
 ): Promise<void> {
+  if (fromId === intoId) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'A food is the same as itself' });
+  }
   return withHousehold(householdId, async (tx) => {
     await ownFood(tx, householdId, fromId);
     await ownFood(tx, householdId, intoId);

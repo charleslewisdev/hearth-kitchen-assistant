@@ -1,5 +1,10 @@
 import { and, asc, eq } from 'drizzle-orm';
-import { splitBrand, type ParsedIngredientLine } from '@hearth/shared';
+import {
+  brandKey,
+  splitBrand,
+  splitLeadingDescriptors,
+  type ParsedIngredientLine,
+} from '@hearth/shared';
 import { householdBrand } from '../db/schema';
 import { withHousehold, type Tx } from './tenant';
 
@@ -18,7 +23,7 @@ export async function householdBrandsTx(tx: Tx, householdId: string): Promise<st
   return rows.map((r) => r.normalizedName);
 }
 
-// A parsed line with a brand at the front of its food moved into the note (D77): "Kerrygold
+// A parsed line with a brand at the front of its food moved into the note (D78): "Kerrygold
 // unsalted butter" is unsalted butter, noted "Kerrygold".
 export function moveBrandToNote(
   parsed: ParsedIngredientLine,
@@ -26,7 +31,10 @@ export function moveBrandToNote(
 ): ParsedIngredientLine {
   const { brand, rest } = splitBrand(parsed.foodName, brands);
   if (brand === null) return parsed;
-  return { ...parsed, foodName: rest, note: parsed.note ? `${brand}, ${parsed.note}` : brand };
+  // A descriptor the brand stood in front of goes too: "Kerrygold organic butter" is butter.
+  const after = splitLeadingDescriptors(rest);
+  const noted = [brand, after.descriptors, parsed.note].filter((p) => p !== null && p !== '');
+  return { ...parsed, foodName: after.rest, note: noted.join(', ') };
 }
 
 export async function listBrands(householdId: string): Promise<HouseholdBrand[]> {
@@ -41,11 +49,14 @@ export async function listBrands(householdId: string): Promise<HouseholdBrand[]>
 
 // Add a brand; adding one the household has already is harmless.
 export async function addBrand(householdId: string, name: string): Promise<void> {
-  const trimmed = name.trim().replace(/\s{1,100}/g, ' ');
+  const shown = name
+    .split(' ')
+    .filter((w) => w !== '')
+    .join(' ');
   await withHousehold(householdId, (tx) =>
     tx
       .insert(householdBrand)
-      .values({ householdId, name: trimmed, normalizedName: trimmed.toLowerCase() })
+      .values({ householdId, name: shown, normalizedName: brandKey(shown) })
       .onConflictDoNothing(),
   );
 }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { splitBrand } from './brands';
 
-describe('splitBrand (D77)', () => {
+describe('splitBrand (D78)', () => {
   it.each([
     ['Kerrygold unsalted butter', 'Kerrygold', 'unsalted butter'],
     ['Philadelphia cream cheese', 'Philadelphia', 'cream cheese'],
@@ -15,6 +15,18 @@ describe('splitBrand (D77)', () => {
   it('leaves a name without a brand, and a name that is only a brand, alone', () => {
     expect(splitBrand('unsalted butter')).toEqual({ brand: null, rest: 'unsalted butter' });
     expect(splitBrand('Kerrygold')).toEqual({ brand: null, rest: 'Kerrygold' });
+  });
+
+  it('keeps a brand that is what the food is, or stands before a bare generic word', () => {
+    expect(splitBrand('Karo light corn syrup').rest).toBe('Karo light corn syrup');
+    expect(splitBrand('Almond Breeze milk').brand).toBeNull();
+    expect(splitBrand('Acme syrup', ['acme'])).toEqual({ brand: null, rest: 'Acme syrup' });
+    expect(splitBrand('Acme maple syrup', ['acme']).rest).toBe('maple syrup');
+  });
+
+  it('matches curly apostrophes and extra spaces', () => {
+    expect(splitBrand('Rao’s marinara')).toEqual({ brand: 'Rao’s', rest: 'marinara' });
+    expect(splitBrand('Acme  Farms milk', ['acme   farms']).rest).toBe('milk');
   });
 
   it('takes a household’s own brands too', () => {

@@ -25,3 +25,4 @@ export * from './import-order';
 export * from './buy-unit';
 export * from './brands';
 export * from './food-identity';
+export { splitLeadingDescriptors } from './ingredient-words';
