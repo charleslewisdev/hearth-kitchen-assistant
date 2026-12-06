@@ -581,17 +581,15 @@ export function findAllergens(text: string, allergens: readonly AllergenToFind[]
       }
       entry = ALLERGENS[allergen.key];
     }
-    const want = new Set([...(entry?.words ?? []), ...allergen.words].flatMap(phraseKeys));
-    want.delete('');
-    const notWanted = new Set((entry?.not ?? []).map(phraseKey));
+    const { want, wantMax, notWanted, notMax } = compiled(allergen, entry);
     if (want.size === 0) continue;
 
     // Positions covered by a name that is something else, so "peanut butter" keeps "butter" from
     // counting as milk while "peanut" still counts as peanut.
     const excluded = new Array<boolean>(words.length).fill(false);
     const found = new Set<string>();
-    for (let start = 0; start < words.length; start++) {
-      for (let n = Math.min(MAX_PHRASE_WORDS, words.length - start); n >= 1; n--) {
+    for (let start = 0; notMax > 0 && start < words.length; start++) {
+      for (let n = Math.min(notMax, words.length - start); n >= 1; n--) {
         // A name that is something else never spans punctuation.
         let broken = false;
         for (let i = start; i < start + n - 1; i++) broken ||= breakAfter[i]!;
@@ -604,7 +602,7 @@ export function findAllergens(text: string, allergens: readonly AllergenToFind[]
       }
     }
     for (let start = 0; start < words.length; start++) {
-      for (let n = Math.min(MAX_PHRASE_WORDS, words.length - start); n >= 1; n--) {
+      for (let n = Math.min(wantMax, words.length - start); n >= 1; n--) {
         let covered = true;
         for (let i = start; i < start + n; i++) covered &&= excluded[i]!;
         if (covered) continue;
@@ -621,6 +619,39 @@ export function findAllergens(text: string, allergens: readonly AllergenToFind[]
     }
   }
   return hits;
+}
+
+/** One allergen's words as sets, built once and kept, since every line of every recipe asks. */
+interface Compiled {
+  want: ReadonlySet<string>;
+  /** The longest run worth trying: the longest phrase, or 3 for a split one-word name. */
+  wantMax: number;
+  notWanted: ReadonlySet<string>;
+  notMax: number;
+}
+
+const COMPILED = new Map<string, Compiled>();
+const COMPILED_LIMIT = 500;
+
+function compiled(allergen: AllergenToFind, entry: AllergenEntry | null): Compiled {
+  const cacheKey = `${allergen.key ?? ''}\u0001${allergen.words.join('\u0001')}`;
+  const seen = COMPILED.get(cacheKey);
+  if (seen) return seen;
+  const want = new Set([...(entry?.words ?? []), ...allergen.words].flatMap(phraseKeys));
+  want.delete('');
+  const notWanted = new Set((entry?.not ?? []).map(phraseKey));
+  notWanted.delete('');
+  const longest = (set: ReadonlySet<string>) =>
+    Math.min(MAX_PHRASE_WORDS, Math.max(0, ...[...set].map((p) => p.split(' ').length)));
+  const result: Compiled = {
+    want,
+    wantMax: Math.min(MAX_PHRASE_WORDS, Math.max(longest(want), want.size > 0 ? 3 : 0)),
+    notWanted,
+    notMax: longest(notWanted),
+  };
+  if (COMPILED.size >= COMPILED_LIMIT) COMPILED.clear();
+  COMPILED.set(cacheKey, result);
+  return result;
 }
 
 /**
