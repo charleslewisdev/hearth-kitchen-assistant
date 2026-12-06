@@ -16,6 +16,11 @@ vi.mock('../lib/trpc', () => ({
       removeUnused: { useMutation: vi.fn() },
       setAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       setBuyUnit: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      mergeSuggestions: { useQuery: vi.fn(() => ({ data: [] })) },
+      dismissMerge: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      brands: { useQuery: vi.fn(() => ({ data: [] })) },
+      addBrand: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      removeBrand: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
   },
 }));
@@ -57,6 +62,8 @@ let remove: Mock;
 let removeUnused: Mock;
 
 beforeEach(() => {
+  (trpc.food.mergeSuggestions.useQuery as unknown as Mock).mockReturnValue({ data: [] });
+  (trpc.food.brands.useQuery as unknown as Mock).mockReturnValue({ data: [] });
   (trpc.food.all.useQuery as unknown as Mock).mockReturnValue({
     data: FOODS,
     isLoading: false,
@@ -203,6 +210,75 @@ describe('Foods', () => {
 
     fireEvent.change(screen.getByLabelText('One jar holds'), { target: { value: '20000' } });
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('suggests merging foods that look alike, and remembers a no (D78)', () => {
+    const merge = vi.fn();
+    const dismiss = vi.fn();
+    (trpc.food.merge.useMutation as unknown as Mock).mockReturnValue({
+      mutate: merge,
+      isPending: false,
+    });
+    (trpc.food.dismissMerge.useMutation as unknown as Mock).mockReturnValue({
+      mutate: dismiss,
+      isPending: false,
+    });
+    (trpc.food.mergeSuggestions.useQuery as unknown as Mock).mockReturnValue({
+      data: [
+        {
+          from: { id: 'f2', name: 'scallions', uses: 2 },
+          into: { id: 'f1', name: 'green onions', uses: 3 },
+        },
+      ],
+    });
+    render(<Foods />);
+    const section = screen.getByRole('region', { name: 'Looks like one food' });
+    expect(section).toHaveTextContent('Merge scallions into green onions?');
+    // A merge can't be undone, so it says what happens and asks once more.
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Merge scallions into green onions' }),
+    );
+    expect(merge).not.toHaveBeenCalled();
+    expect(section).toHaveTextContent('This can’t be undone.');
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Merge scallions into green onions' }),
+    );
+    fireEvent.click(within(section).getByRole('button', { name: 'Merge them' }));
+    expect(merge).toHaveBeenCalledWith({ fromId: 'f2', intoId: 'f1' }, expect.anything());
+    fireEvent.click(within(section).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(
+      within(section).getByRole('button', { name: 'Not the same: scallions and green onions' }),
+    );
+    expect(dismiss).toHaveBeenCalledWith({ fromId: 'f2', intoId: 'f1' }, expect.anything());
+  });
+
+  it('adds and removes the household’s brand names', () => {
+    const add = vi.fn();
+    const remove = vi.fn();
+    (trpc.food.addBrand.useMutation as unknown as Mock).mockReturnValue({
+      mutate: add,
+      isPending: false,
+    });
+    (trpc.food.removeBrand.useMutation as unknown as Mock).mockReturnValue({
+      mutate: remove,
+      isPending: false,
+    });
+    (trpc.food.brands.useQuery as unknown as Mock).mockReturnValue({
+      data: [{ id: 'b1', name: 'Acme Farms' }],
+    });
+    render(<Foods />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Acme Farms' }));
+    expect(remove).toHaveBeenCalledWith({ id: 'b1' });
+    fireEvent.change(screen.getByLabelText('Add a brand'), { target: { value: ' Hill Dairy ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(add).toHaveBeenCalledWith({ name: 'Hill Dairy' }, expect.anything());
+    // One Hearth already knows is not added again, and says so.
+    add.mockClear();
+    fireEvent.change(screen.getByLabelText('Add a brand'), { target: { value: 'Kerrygold' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(add).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Hearth already knows Kerrygold.');
   });
 
   it('filters by name', () => {

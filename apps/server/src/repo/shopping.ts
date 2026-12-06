@@ -24,6 +24,7 @@ import {
 } from '../db/schema';
 import { withHousehold, type Tx } from './tenant';
 import { findOrCreateFood, toBuyUnit } from './foods';
+import { householdBrandsTx, moveBrandToNote } from './brands';
 
 export type ItemSource = 'recipe' | 'manual';
 
@@ -787,7 +788,10 @@ export async function addRunningLowTx(tx: Tx, householdId: string): Promise<numb
 // staple always becomes its own row (see addRecipeToList for the recipe path).
 export async function addManualItem(householdId: string, text: string): Promise<ShoppingItem> {
   return withHousehold(householdId, async (tx) => {
-    const parsed = parseIngredientLine(text);
+    const parsed = moveBrandToNote(
+      parseIngredientLine(text),
+      await householdBrandsTx(tx, householdId),
+    );
     // "2-3 limes" typed onto the list is 3, as a recipe's range would be (D53).
     const toBuy = quantityToBuy(parsed.quantity, parsed.quantityHigh ?? null);
     const foodRow =

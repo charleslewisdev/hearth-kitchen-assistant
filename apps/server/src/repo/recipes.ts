@@ -23,6 +23,7 @@ import { listRecipeFiles, recipeFileIds, type RecipeFileView } from './recipe-fi
 import { removeFiles } from '../files';
 import type { Tx } from './tenant';
 import { findOrCreateFood } from './foods';
+import { householdBrandsTx, moveBrandToNote } from './brands';
 import { linkImportDraft } from './import-drafts';
 
 // A recipe's types; the name is older than the types that are not meals.
@@ -314,6 +315,7 @@ async function insertRecipeChildren(
     split.map((s) => s.linkTitle),
     ingredientLinks,
   );
+  const brands = await householdBrandsTx(tx, householdId);
   for (let position = 0; position < ingredientLines.length; position++) {
     const { text, linkTitle } = split[position]!;
     // A line that is only an amount and a link ("1 [[Pizza Dough]]") keeps the title as its food,
@@ -324,7 +326,7 @@ async function insertRecipeChildren(
         : parseIngredientLine(text).foodName === ''
           ? `${text} ${linkTitle}`.trim()
           : text;
-    const parsed = parseIngredientLine(line);
+    const parsed = moveBrandToNote(parseIngredientLine(line), brands);
     const food =
       parsed.foodName === '' ? null : await findOrCreateFood(tx, householdId, parsed.foodName);
 

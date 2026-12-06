@@ -3,37 +3,87 @@ import { parseIngredientLine } from './ingredient';
 
 describe('parseIngredientLine', () => {
   it('parses qty + unit + food', () => {
-    expect(parseIngredientLine('2 cups flour')).toEqual({ quantity: 2, unit: 'cup', foodName: 'flour', note: null });
+    expect(parseIngredientLine('2 cups flour')).toEqual({
+      quantity: 2,
+      unit: 'cup',
+      foodName: 'flour',
+      note: null,
+    });
   });
   it('parses mixed-fraction qty + unit + food', () => {
-    expect(parseIngredientLine('1 1/2 tsp salt')).toEqual({ quantity: 1.5, unit: 'tsp', foodName: 'salt', note: null });
+    expect(parseIngredientLine('1 1/2 tsp salt')).toEqual({
+      quantity: 1.5,
+      unit: 'tsp',
+      foodName: 'salt',
+      note: null,
+    });
   });
   it('splits a trailing comma note', () => {
-    expect(parseIngredientLine('3 cloves garlic, minced')).toEqual({ quantity: 3, unit: 'clove', foodName: 'garlic', note: 'minced' });
+    expect(parseIngredientLine('3 cloves garlic, minced')).toEqual({
+      quantity: 3,
+      unit: 'clove',
+      foodName: 'garlic',
+      note: 'minced',
+    });
   });
   it('treats a parenthetical as the note and the trailing word as unit', () => {
-    expect(parseIngredientLine('1 (14 oz) can diced tomatoes')).toEqual({ quantity: 1, unit: 'can', foodName: 'diced tomatoes', note: '14 oz' });
+    expect(parseIngredientLine('1 (14 oz) can diced tomatoes')).toEqual({
+      quantity: 1,
+      unit: 'can',
+      foodName: 'diced tomatoes',
+      note: '14 oz',
+    });
   });
   it('handles "to taste" (no qty, no unit)', () => {
-    expect(parseIngredientLine('salt to taste')).toEqual({ quantity: null, unit: null, foodName: 'salt', note: 'to taste' });
+    expect(parseIngredientLine('salt to taste')).toEqual({
+      quantity: null,
+      unit: null,
+      foodName: 'salt',
+      note: 'to taste',
+    });
   });
   it('handles a bare count with no unit', () => {
-    expect(parseIngredientLine('2 eggs')).toEqual({ quantity: 2, unit: null, foodName: 'eggs', note: null });
+    expect(parseIngredientLine('2 eggs')).toEqual({
+      quantity: 2,
+      unit: null,
+      foodName: 'eggs',
+      note: null,
+    });
   });
 
   // --- additional robustness cases ---
 
   it('parses a leading unicode fraction', () => {
-    expect(parseIngredientLine('½ cup butter')).toEqual({ quantity: 0.5, unit: 'cup', foodName: 'butter', note: null });
+    expect(parseIngredientLine('½ cup butter')).toEqual({
+      quantity: 0.5,
+      unit: 'cup',
+      foodName: 'butter',
+      note: null,
+    });
   });
   it('parses a whole + unicode fraction', () => {
-    expect(parseIngredientLine('1½ cups sugar')).toEqual({ quantity: 1.5, unit: 'cup', foodName: 'sugar', note: null });
+    expect(parseIngredientLine('1½ cups sugar')).toEqual({
+      quantity: 1.5,
+      unit: 'cup',
+      foodName: 'sugar',
+      note: null,
+    });
   });
   it('trims surrounding whitespace', () => {
-    expect(parseIngredientLine('  2 cups flour  ')).toEqual({ quantity: 2, unit: 'cup', foodName: 'flour', note: null });
+    expect(parseIngredientLine('  2 cups flour  ')).toEqual({
+      quantity: 2,
+      unit: 'cup',
+      foodName: 'flour',
+      note: null,
+    });
   });
   it('parses a decimal quantity', () => {
-    expect(parseIngredientLine('1.5 lb ground beef')).toEqual({ quantity: 1.5, unit: 'lb', foodName: 'ground beef', note: null });
+    expect(parseIngredientLine('1.5 lb ground beef')).toEqual({
+      quantity: 1.5,
+      unit: 'lb',
+      foodName: 'ground beef',
+      note: null,
+    });
   });
   it('keeps both ends of a range', () => {
     expect(parseIngredientLine('2-3 cloves garlic')).toEqual({
@@ -120,10 +170,20 @@ describe('parseIngredientLine', () => {
     });
   });
   it('handles a case-sensitive T abbreviation', () => {
-    expect(parseIngredientLine('2 T olive oil')).toEqual({ quantity: 2, unit: 'tbsp', foodName: 'olive oil', note: null });
+    expect(parseIngredientLine('2 T olive oil')).toEqual({
+      quantity: 2,
+      unit: 'tbsp',
+      foodName: 'olive oil',
+      note: null,
+    });
   });
   it('keeps food words raw (no normalization), but moves a size word to the note', () => {
-    expect(parseIngredientLine('3 large Tomatoes')).toEqual({ quantity: 3, unit: null, foodName: 'Tomatoes', note: 'large' });
+    expect(parseIngredientLine('3 large Tomatoes')).toEqual({
+      quantity: 3,
+      unit: null,
+      foodName: 'Tomatoes',
+      note: 'large',
+    });
   });
   it('combines a parenthetical and a trailing comma note', () => {
     expect(parseIngredientLine('1 (15 oz) can black beans, drained')).toEqual({
@@ -134,10 +194,20 @@ describe('parseIngredientLine', () => {
     });
   });
   it('handles no quantity and no note (bare food)', () => {
-    expect(parseIngredientLine('olive oil')).toEqual({ quantity: null, unit: null, foodName: 'olive oil', note: null });
+    expect(parseIngredientLine('olive oil')).toEqual({
+      quantity: null,
+      unit: null,
+      foodName: 'olive oil',
+      note: null,
+    });
   });
   it('handles an empty line', () => {
-    expect(parseIngredientLine('')).toEqual({ quantity: null, unit: null, foodName: '', note: null });
+    expect(parseIngredientLine('')).toEqual({
+      quantity: null,
+      unit: null,
+      foodName: '',
+      note: null,
+    });
   });
 });
 
@@ -506,5 +576,30 @@ describe('pints, quarts, gallons and fluid ounces', () => {
 
   it('leaves "fl" alone when no ounce follows it', () => {
     expect(parseIngredientLine('2 fl bananas').unit).toBeNull();
+  });
+});
+
+describe('how a food was raised moves to the note (D78)', () => {
+  it.each([
+    ['12 pasture-raised eggs', 'eggs', 'pasture-raised'],
+    ['1 lb organic chicken breast', 'chicken breast', 'organic'],
+    ['2 cups free-range chicken broth', 'chicken broth', 'free-range'],
+    ['1 lb grass fed ground beef', 'ground beef', 'grass fed'],
+    ['6 large organic eggs', 'eggs', 'large organic'],
+  ])('%j is %j', (line, foodName, note) => {
+    const parsed = parseIngredientLine(line);
+    expect(parsed.foodName).toBe(foodName);
+    expect(parsed.note).toContain(note);
+  });
+
+  it.each([
+    ['1 cup unsalted butter', 'unsalted butter'],
+    ['1 cup shredded cheddar', 'shredded cheddar'],
+    ['1 cup egg whites', 'egg whites'],
+    ['8 oz cream cheese', 'cream cheese'],
+    ['2 sweet potatoes', 'sweet potatoes'],
+    ['4 oz smoked salmon', 'smoked salmon'],
+  ])('keeps a word that changes what you buy: %j', (line, foodName) => {
+    expect(parseIngredientLine(line).foodName).toBe(foodName);
   });
 });

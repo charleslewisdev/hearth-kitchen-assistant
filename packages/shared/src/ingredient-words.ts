@@ -6,7 +6,8 @@
  * Foods are deduped by name, so "large cloves garlic", "medium garlic cloves" and "garlic
  * cloves" were three Foods and the shopping list could not add them up. The rule (decided with
  * the household that piloted it): a word that says how big, how fresh or how prepared the food
- * is moves to the ingredient's note, and a word that changes what you buy stays in the name.
+ * is, or how it was raised or grown (D78), moves to the ingredient's note, and a word that changes
+ * what you buy stays in the name.
  * "freshly ground black pepper" is black pepper; "ground cumin" is not cumin.
  */
 
@@ -14,7 +15,10 @@
  * Words that describe the food without changing what you buy. Deliberately absent, because they
  * do change it: dried, ground, smoked, frozen, crushed, salted, unsalted, whole, heavy, sour,
  * brown, dark, light, sweet, hot, the colours, extra-virgin, low-sodium, toasted, roasted,
- * shredded, firm, raw, lean, organic, flaky, full-fat.
+ * shredded, firm, raw, lean, flaky, full-fat.
+ *
+ * How a food was raised or grown is here too (decided 2026-12-06, D78): pasture-raised eggs and
+ * organic eggs are eggs on the list, with the word kept in the note, so one line holds them.
  */
 const DESCRIPTORS = new Set([
   // size
@@ -32,6 +36,20 @@ const DESCRIPTORS = new Set([
   'jumbo',
   'baby',
   'big',
+  // how it was raised or grown
+  'organic',
+  'pasture-raised',
+  'free-range',
+  'cage-free',
+  'grass-fed',
+  'grass-finished',
+  'wild-caught',
+  'farm-raised',
+  'hormone-free',
+  'antibiotic-free',
+  'non-gmo',
+  'local',
+  'locally-grown',
   // freshness
   'fresh',
   'ripe',
@@ -91,6 +109,13 @@ const DESCRIPTOR_PAIRS = new Set([
   'ice cold',
   'room temperature',
   'day old',
+  'pasture raised',
+  'free range',
+  'cage free',
+  'grass fed',
+  'grass finished',
+  'wild caught',
+  'farm raised',
 ]);
 
 /**
