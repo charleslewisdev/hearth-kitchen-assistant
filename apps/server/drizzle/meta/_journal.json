@@ -169,6 +169,13 @@
       "when": 1796584156599,
       "tag": "0023_allergens",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796595115957,
+      "tag": "0024_departments_refile_pending",
+      "breakpoints": true
     }
   ]
 }

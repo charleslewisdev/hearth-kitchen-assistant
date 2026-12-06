@@ -1,5 +1,6 @@
 import { backfillAltMeasures } from './repo/alt-measures';
 import { backfillQuantityRanges } from './repo/quantity-ranges';
+import { backfillFoodDepartments } from './repo/food-departments';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -632,6 +633,14 @@ if (env.NODE_ENV !== 'test' && process.argv[1]?.endsWith('server.ts')) {
       if (filled > 0) app.log.info({ count: filled }, 'ingredient second measures filled in');
       const ranged = await backfillQuantityRanges();
       if (ranged > 0) app.log.info({ count: ranged }, 'ingredient quantity ranges filled in');
+      // A tidy-up, not something to refuse to start over: on failure the marks stay, so it is
+      // tried again at the next start.
+      try {
+        const refiled = await backfillFoodDepartments();
+        if (refiled > 0) app.log.info({ count: refiled }, 'foods filed under a department');
+      } catch (err) {
+        app.log.warn({ err }, 'filing foods under a department failed; will try at next start');
+      }
       await app.listen({ port: env.PORT, host: '0.0.0.0' });
     })
     .catch((err: unknown) => {

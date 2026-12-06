@@ -404,6 +404,9 @@ export const householdSettings = pgTable(
     weekStart: smallint('week_start').notNull().default(0),
     // When the starter set of always-have foods was offered, accepted or not; null until then.
     starterStaplesOfferedAt: timestamp('starter_staples_offered_at'),
+    // A household that existed before the department lookup was fixed (#60), whose foods under
+    // Other are looked up again once at start, then cleared. Never set for a new household.
+    departmentsRefilePending: boolean('departments_refile_pending').notNull().default(false),
   },
   (t) => ({
     weekStartRange: check(
