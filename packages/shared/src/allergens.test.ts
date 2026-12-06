@@ -45,6 +45,11 @@ describe('findAllergens (D66)', () => {
     ['1/4 cup ketchup', 'corn'],
     ['4 oz surimi', 'shellfish'],
     ['2 tbsp hoisin', 'soy'],
+    ['contains dairy', 'milk'],
+    ['crustacean shells', 'shellfish'],
+    ['whole milk\u00b2', 'milk'],
+    ['8 oz shrimp1', 'shellfish'],
+    ['light corn syrup\u00b2', 'corn'],
     ['2 tbsp tamari', 'wheat'],
     ['1 cup shell-fish stock', 'shellfish'],
     ['1/2 cup pea-nuts', 'peanut'],
@@ -114,6 +119,8 @@ describe('findAllergens (D66)', () => {
     expect(allergenKeyForName('dairy')).toBe('milk');
     expect(allergenKeyForName('Sesame seeds')).toBe('sesame');
     expect(allergenKeyForName('Mustard')).toBeNull();
+    // Wheat does not cover barley or rye: gluten stays the household's own, found by its name.
+    expect(allergenKeyForName('Gluten')).toBeNull();
   });
 
   it('says why a household word could never match', () => {

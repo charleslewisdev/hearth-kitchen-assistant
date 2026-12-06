@@ -65,6 +65,7 @@ export const ALLERGENS = {
       'nougat',
       'frangipane',
       'hazelnut spread',
+      'tree nut',
     ],
     not: ['water chestnut'],
   },
@@ -115,6 +116,7 @@ export const ALLERGENS = {
       'chocolate chip',
       'quesadilla',
       'half n half',
+      'dairy',
     ],
     not: [
       'peanut butter',
@@ -317,6 +319,7 @@ export const ALLERGENS = {
       'snail',
       'surimi',
       'imitation crab',
+      'crustacean',
       'shellfish stock',
       'seafood stock',
     ],
@@ -347,6 +350,7 @@ export const ALLERGENS = {
       'pancake syrup',
       'glucose',
       'caramel color',
+      'caramel colour',
       'modified food starch',
       'tamale',
       'hominy',
@@ -394,7 +398,6 @@ const ALIASES: Record<string, AllergenKey> = {
   soya: 'soy',
   soybean: 'soy',
   'sesame seed': 'sesame',
-  gluten: 'wheat',
   seafood: 'shellfish',
   crustacean: 'shellfish',
   maize: 'corn',
@@ -505,8 +508,11 @@ function tokenize(text: string): { words: string[]; breakAfter: boolean[] } {
     const letter = ch >= 'a' && ch <= 'z';
     const digit = ch >= '0' && ch <= '9';
     if (letter || digit) {
-      // "2eggs" from a scan is 2 eggs.
-      if (letter && current !== '' && /[0-9]/.test(current[current.length - 1]!)) end();
+      // "2eggs" from a scan is 2 eggs, and "milk²" on a label is milk and a footnote.
+      if (current !== '') {
+        const lastIsDigit = /[0-9]/.test(current[current.length - 1]!);
+        if ((letter && lastIsDigit) || (digit && !lastIsDigit)) end();
+      }
       current += ch;
       continue;
     }
