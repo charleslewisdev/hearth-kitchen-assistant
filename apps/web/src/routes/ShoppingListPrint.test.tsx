@@ -120,6 +120,12 @@ describe('Print on the Shop tab', () => {
     expect(sheet()).not.toHaveTextContent('rice');
   });
 
+  it('prints “Check label” on a food marked for it (D80)', () => {
+    showList([item({ id: 'i9', foodId: 'f9', name: 'corn syrup', labelChecks: ['Corn'] })]);
+    const lines = Array.from(sheet()!.querySelectorAll('li'), (li) => li.textContent);
+    expect(lines).toEqual(['corn syrup (Check label: corn)']);
+  });
+
   it('gives every line a box to tick with a pen', () => {
     showList(LIST);
     for (const li of sheet()!.querySelectorAll('li')) {

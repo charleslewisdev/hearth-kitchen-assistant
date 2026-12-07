@@ -48,6 +48,16 @@ export const allergenRouter = router({
   forRecipe: protectedProcedure
     .input(z.object({ recipeId: z.string().uuid() }))
     .query(({ ctx, input }) => allergens.recipeAllergens(ctx.householdId, input.recipeId)),
+  // The foods in a recipe that name an allergen, and whose labels are already read (D80).
+  labelFoods: protectedProcedure
+    .input(z.object({ recipeId: z.string().uuid() }))
+    .query(({ ctx, input }) => allergens.labelFoods(ctx.householdId, input.recipeId)),
+  // "Read the label": remember, or forget, to check this food's label for this allergen.
+  setLabelCheck: protectedProcedure
+    .input(z.object({ foodId: z.string().uuid(), allergenId: z.string().uuid(), on: z.boolean() }))
+    .mutation(({ ctx, input }) =>
+      allergens.setLabelCheck(ctx.householdId, input.foodId, input.allergenId, input.on),
+    ),
   // Recipes with no allergen at either level: all "Pick another recipe" offers.
   allergenFreeRecipes: protectedProcedure.query(({ ctx }) =>
     allergens.allergenFreeRecipes(ctx.householdId),

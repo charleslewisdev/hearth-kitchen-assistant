@@ -2,18 +2,27 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
 import { createHousehold, liftHouseholdCap } from '../../test/factories';
-import { householdAllergen, householdAllergenWord, recipeIngredient } from '../db/schema';
+import {
+  foodLabelCheck,
+  householdAllergen,
+  householdAllergenWord,
+  recipeIngredient,
+} from '../db/schema';
+import { addFoodToList, addManualItem, getActiveList } from './shopping';
+import { listFoods, mergeFoods } from './foods';
 import { withHousehold } from './tenant';
 import { createRecipe, updateRecipe } from './recipes';
 import {
   addAllergen,
   addAllergenWord,
+  labelFoods,
   listAllergens,
   recipeAllergens,
   allergenFreeRecipes,
   removeAllergen,
   setAllergenLevel,
   setAllergenWordLevel,
+  setLabelCheck,
 } from './allergens';
 import {
   addEntry,
@@ -563,5 +572,216 @@ describe('the cook’s answers to a warning (D66)', () => {
       code: 'NOT_FOUND',
     });
     expect((await getWeek(a, WED)).entries[0]!.recipe.title).toBe('Gumbo');
+  });
+});
+
+describe('read the label (D80)', () => {
+  beforeEach(async () => {
+    await resetDb();
+  });
+
+  async function setup(a: string) {
+    await addAllergen(a, { key: 'corn', level: 'avoid' });
+    await addAllergen(a, { key: 'milk', level: 'check' });
+    const sauce = await createRecipe(a, {
+      title: 'Glaze',
+      servings: 2,
+      ingredientLines: ['2 tbsp corn syrup', '1 tbsp butter'],
+    });
+    const main = await createRecipe(a, {
+      title: 'Ham',
+      servings: 4,
+      ingredientLines: ['1 ham', '1 [[Glaze]]', '1 tsp cornstarch'],
+    });
+    const [corn, milk] = await listAllergens(a);
+    return { sauce, main, corn: corn!, milk: milk! };
+  }
+
+  it('offers each food that names an allergen, linked recipes followed', async () => {
+    const a = await createHousehold();
+    const { main } = await setup(a);
+    const { foods } = await labelFoods(a, main.id);
+    expect(
+      foods.map((f) => [f.name, f.allergens.map((x) => [x.label, x.level, x.checked])]),
+    ).toEqual([
+      ['butter', [['Milk', 'check', false]]],
+      ['corn syrup', [['Corn', 'avoid', false]]],
+      ['cornstarch', [['Corn', 'avoid', false]]],
+    ]);
+  });
+
+  it('says “Check label” on every list line of a marked food, however it got there', async () => {
+    const a = await createHousehold();
+    const { main, corn } = await setup(a);
+    const syrup = (await labelFoods(a, main.id)).foods.find((f) => f.name === 'corn syrup')!;
+    await setLabelCheck(a, syrup.foodId, corn.id, true);
+    // Twice is the same as once.
+    await setLabelCheck(a, syrup.foodId, corn.id, true);
+    expect(
+      (await labelFoods(a, main.id)).foods.find((f) => f.name === 'corn syrup')!.allergens,
+    ).toMatchObject([{ label: 'Corn', checked: true }]);
+
+    await addEntry(a, { date: WED, meal: 'dinner', recipeId: main.id, servings: 4 });
+    await buildListFromToday(a, '2026-09-20');
+    await addManualItem(a, 'corn syrup');
+    const lines = (await getActiveList(a)).items.filter((i) => i.foodId === syrup.foodId);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line.labelChecks).toEqual(['Corn']);
+    const starch = (await getActiveList(a)).items.find((i) => i.name === 'cornstarch')!;
+    expect(starch.labelChecks).toEqual([]);
+    expect((await listFoods(a)).find((f) => f.id === syrup.foodId)!.labelChecks).toMatchObject([
+      { label: 'Corn' },
+    ]);
+
+    await setLabelCheck(a, syrup.foodId, corn.id, false);
+    for (const line of (await getActiveList(a)).items) expect(line.labelChecks).toEqual([]);
+  });
+
+  it('keeps a mark through a food merge, and drops it with its allergen', async () => {
+    const a = await createHousehold();
+    const { main, corn } = await setup(a);
+    const { foods } = await labelFoods(a, main.id);
+    const syrup = foods.find((f) => f.name === 'corn syrup')!;
+    const starch = foods.find((f) => f.name === 'cornstarch')!;
+    await setLabelCheck(a, syrup.foodId, corn.id, true);
+    await setLabelCheck(a, starch.foodId, corn.id, true);
+    // Both marked: the merge keeps one, without a clash.
+    await mergeFoods(a, syrup.foodId, starch.foodId);
+    expect((await listFoods(a)).find((f) => f.id === starch.foodId)!.labelChecks).toMatchObject([
+      { label: 'Corn' },
+    ]);
+    const butter = foods.find((f) => f.name === 'butter')!;
+    const other = await createRecipe(a, {
+      title: 'Toast',
+      servings: 1,
+      ingredientLines: ['1 tsp corn syrup'],
+    });
+    const fresh = (await labelFoods(a, other.id)).foods[0]!;
+    await setLabelCheck(a, fresh.foodId, corn.id, true);
+    await mergeFoods(a, fresh.foodId, butter.foodId);
+    expect((await listFoods(a)).find((f) => f.id === butter.foodId)!.labelChecks).toMatchObject([
+      { label: 'Corn' },
+    ]);
+
+    await removeAllergen(a, corn.id);
+    for (const f of await listFoods(a)) expect(f.labelChecks).toEqual([]);
+  });
+
+  it('says it on a food added from on hand, after a merge, and lists every mark', async () => {
+    const a = await createHousehold();
+    const { main, corn } = await setup(a);
+    const { foods } = await labelFoods(a, main.id);
+    const syrup = foods.find((f) => f.name === 'corn syrup')!;
+    const starch = foods.find((f) => f.name === 'cornstarch')!;
+    await setLabelCheck(a, syrup.foodId, corn.id, true);
+    await addFoodToList(a, syrup.foodId);
+    await addManualItem(a, 'cornstarch');
+    expect((await getActiveList(a)).labelMarks).toEqual([
+      { foodId: syrup.foodId, normalizedName: expect.any(String), labels: ['Corn'] },
+    ]);
+    // The cornstarch line points at the food merged away; it now says it too.
+    await mergeFoods(a, starch.foodId, syrup.foodId);
+    const list = await getActiveList(a);
+    expect(list.items.length).toBe(2);
+    for (const line of list.items) {
+      expect(line.foodId).toBe(syrup.foodId);
+      expect(line.labelChecks).toEqual(['Corn']);
+    }
+  });
+
+  it('follows a loop of linked recipes once, and names allergens it cannot look for', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { key: 'corn', level: 'avoid' });
+    const one = await createRecipe(a, {
+      title: 'One',
+      servings: 1,
+      ingredientLines: ['1 tbsp corn syrup', '1 cup water'],
+    });
+    const two = await createRecipe(a, {
+      title: 'Two',
+      servings: 1,
+      ingredientLines: ['1 [[One]]', '1 tsp cornstarch'],
+    });
+    // The editor refuses a loop, so make one by hand: One's water line links back to Two.
+    await withHousehold(a, (tx) =>
+      tx
+        .update(recipeIngredient)
+        .set({ linkedRecipeId: two.id })
+        .where(
+          and(
+            eq(recipeIngredient.householdId, a),
+            eq(recipeIngredient.recipeId, one.id),
+            eq(recipeIngredient.rawText, '1 cup water'),
+          ),
+        ),
+    );
+    const read = await labelFoods(a, one.id);
+    expect(read.foods.map((f) => f.name)).toEqual(['corn syrup', 'cornstarch']);
+    expect(read.unchecked).toEqual([]);
+    await withHousehold(a, (tx) =>
+      tx
+        .insert(householdAllergen)
+        .values({ householdId: a, allergenKey: null, label: 'Smør', level: 'avoid' }),
+    );
+    expect((await labelFoods(a, two.id)).unchecked).toEqual(['Smør']);
+  });
+
+  it('names a matching line with no food by its text', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { key: 'corn', level: 'avoid' });
+    const { id } = await createRecipe(a, {
+      title: 'Bread',
+      servings: 1,
+      ingredientLines: ['2 cups flour', '1 tbsp corn syrup'],
+    });
+    await withHousehold(a, (tx) =>
+      tx
+        .update(recipeIngredient)
+        .set({ foodId: null })
+        .where(and(eq(recipeIngredient.householdId, a), eq(recipeIngredient.recipeId, id))),
+    );
+    expect(await labelFoods(a, id)).toEqual({
+      foods: [],
+      unmatched: ['1 tbsp corn syrup'],
+      unchecked: [],
+    });
+  });
+
+  it('keeps households apart', async () => {
+    await liftHouseholdCap();
+    const a = await createHousehold();
+    const b = await createHousehold();
+    const { main, corn } = await setup(a);
+    const syrup = (await labelFoods(a, main.id)).foods.find((f) => f.name === 'corn syrup')!;
+    await setLabelCheck(a, syrup.foodId, corn.id, true);
+    await addAllergen(b, { key: 'corn', level: 'avoid' });
+    const [bCorn] = await listAllergens(b);
+    const bRecipe = await createRecipe(b, {
+      title: 'Pie',
+      servings: 1,
+      ingredientLines: ['1 cup corn syrup'],
+    });
+    const bSyrup = (await labelFoods(b, bRecipe.id)).foods[0]!;
+    // A's mark is on A's food only, and neither household can mark with the other's rows.
+    expect(bSyrup.allergens[0]!.checked).toBe(false);
+    await expect(labelFoods(b, main.id)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(setLabelCheck(b, syrup.foodId, bCorn!.id, true)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(setLabelCheck(b, bSyrup.foodId, corn.id, true)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    expect(
+      await withHousehold(b, (tx) =>
+        tx.select().from(foodLabelCheck).where(eq(foodLabelCheck.householdId, a)),
+      ),
+    ).toEqual([]);
+    await expect(
+      withHousehold(b, (tx) =>
+        tx
+          .insert(foodLabelCheck)
+          .values({ householdId: a, foodId: syrup.foodId, allergenId: corn.id }),
+      ),
+    ).rejects.toThrow();
   });
 });

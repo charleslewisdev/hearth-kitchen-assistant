@@ -225,3 +225,35 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* "Check label: corn" (D80), set from a planned meal's warning, removed here. */
+.labelChecks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+
+.labelCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-flag-bg);
+  color: var(--color-flag-text);
+  border: 1px solid var(--color-flag-border);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.chipButton {
+  min-height: 36px;
+  padding: 0 8px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

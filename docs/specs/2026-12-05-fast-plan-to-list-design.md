@@ -82,8 +82,8 @@ Required tests: a hit at each level, a near miss that must not match, a househol
 
 **What the cook sees.** A matching recipe shows a warning on its plan slot, and the recipe screen marks every matching line. Each warning offers the chef's three moves:
 
-1. **Read the label.** The matching list line gets a "check label: peanut" note. The note is added again on every build and survives merges.
-2. **Swap the ingredient.** The line is marked swapped on that plan entry, with suggestions from a small seeded swap table. The mark is cleared when the recipe or the entry changes.
+1. **Read the label.** Remembered per food, not per meal (D80): the cook marks a matching food (corn syrup) for an allergen (corn), and every shopping-list line of that food then says "Check label: corn", whichever meal or hand put it there. The list reads the mark when it loads, so it holds through builds and merges and stops once removed on the Foods page. An extra allergen on one slot (D68) will add the note for that meal's lines only.
+2. **Swap the ingredient.** The line is marked swapped on that plan entry, with suggestions from a small seeded swap table. The mark is cleared when the recipe or the entry changes. The list keeps the line and changes it to the substitute, noted "instead of cornstarch (corn)"; with no substitute picked yet, the original stays, flagged "pick a swap". A meal already on the list has the original's share taken off unchecked items and the substitute added (D81).
 3. **Pick another recipe.** This opens the slot picker filtered to recipes with no match at either level.
 
 "I've checked" collapses a warning on that plan entry. It returns when the recipe, the entry or the allergens change.

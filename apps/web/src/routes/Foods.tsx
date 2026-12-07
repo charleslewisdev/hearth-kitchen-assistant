@@ -24,6 +24,8 @@ type Food = {
   needNext: boolean;
   buyUnit: BuyUnit | null;
   uses: number;
+  // Allergens its label is read for every time it is bought (D80).
+  labelChecks?: Array<{ allergenId: string; label: string }>;
 };
 
 /** The select's value for "no department", which the list shows as Other. */
@@ -47,6 +49,7 @@ export function Foods() {
   const setDepartment = trpc.food.setDepartment.useMutation({ onSuccess: refresh });
   const removeUnused = trpc.food.removeUnused.useMutation({ onSuccess: refresh });
   const setAlwaysHave = trpc.food.setAlwaysHave.useMutation({ onSettled: refresh });
+  const setLabelCheck = trpc.allergen.setLabelCheck.useMutation({ onSettled: refresh });
 
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -150,6 +153,15 @@ export function Foods() {
                 Edit
               </button>
             </div>
+            {(f.labelChecks ?? []).length > 0 && (
+              <LabelChecks
+                food={f}
+                pending={setLabelCheck.isPending}
+                onRemove={(allergenId) =>
+                  setLabelCheck.mutate({ foodId: f.id, allergenId, on: false })
+                }
+              />
+            )}
             {editing === f.id && (
               <FoodEditor
                 food={f}
@@ -163,6 +175,67 @@ export function Foods() {
       </ul>
       {shown.length === 0 && <p className={styles.status}>No foods match.</p>}
     </section>
+  );
+}
+
+/**
+ * A food's "Check label" marks (D80). Removing one drops a safeguard for an allergy, so it asks
+ * once more before it does.
+ */
+function LabelChecks({
+  food,
+  pending,
+  onRemove,
+}: {
+  food: Food;
+  pending: boolean;
+  onRemove: (allergenId: string) => void;
+}) {
+  const [confirming, setConfirming] = useState<string | null>(null);
+  return (
+    <div className={styles.labelChecks}>
+      {(food.labelChecks ?? []).map((c) => {
+        const what = c.label.toLowerCase();
+        return (
+          <span key={c.allergenId} className={styles.labelCheck}>
+            Check label: {what}
+            {confirming === c.allergenId ? (
+              <>
+                <button
+                  type="button"
+                  className={styles.chipButton}
+                  disabled={pending}
+                  onClick={() => {
+                    setConfirming(null);
+                    onRemove(c.allergenId);
+                  }}
+                  aria-label={`Remove: stop checking the ${food.name} label for ${what}`}
+                >
+                  Remove
+                </button>
+                <button
+                  type="button"
+                  className={styles.chipButton}
+                  onClick={() => setConfirming(null)}
+                  aria-label={`Keep checking the ${food.name} label for ${what}`}
+                >
+                  Keep
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className={styles.chipButton}
+                onClick={() => setConfirming(c.allergenId)}
+                aria-label={`Remove the ${what} label check from ${food.name}`}
+              >
+                Remove…
+              </button>
+            )}
+          </span>
+        );
+      })}
+    </div>
   );
 }
 

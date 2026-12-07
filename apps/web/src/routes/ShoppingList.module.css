@@ -372,7 +372,27 @@
   font-size: 13px;
 }
 
-.itemDone .itemText,
+/* "Check label: corn" (D80): a warning to act on in the aisle, so it reads as one. */
+.labelCheck {
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-flag-bg);
+  color: var(--color-flag-text);
+  border: 1px solid var(--color-flag-border);
+  font-size: 13px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* A ticked line is bought, but its label still had to be read: full colour. */
+.itemDone .labelCheck {
+  color: var(--color-flag-text);
+}
+
+/* Struck name and note, not the whole text, so a "Check label" chip is never struck. */
+.itemDone .name,
+.itemDone .note,
 .itemDone .amount {
   text-decoration: line-through;
   color: var(--color-text-muted);

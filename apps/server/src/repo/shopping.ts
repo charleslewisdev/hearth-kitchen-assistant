@@ -12,8 +12,9 @@ import {
   quantityToBuy,
   type ScalingMode,
 } from '@hearth/shared';
-import type { BuyUnit, ListAmount } from '@hearth/shared';
+import type { BuyUnit, LabelMark, ListAmount } from '@hearth/shared';
 import {
+  foodLabelCheck,
   shoppingList,
   shoppingListItem,
   shoppingListItemSource,
@@ -25,6 +26,7 @@ import {
 import { withHousehold, type Tx } from './tenant';
 import { findOrCreateFood, toBuyUnit } from './foods';
 import { householdBrandsTx, moveBrandToNote } from './brands';
+import { labelChecksTx } from './allergens';
 
 export type ItemSource = 'recipe' | 'manual';
 
@@ -50,6 +52,10 @@ export interface ShoppingItem {
   buyUnit: BuyUnit | null;
   // Which recipes need how much of it, in their own units (D63); empty for a typed line.
   shares: ItemShare[];
+  // Allergens to read this food's label for, every time it is bought (D80); empty for none.
+  // Filled when the list loads (`loadActiveList`); an item a mutation returns carries none, so
+  // read the list again rather than trusting it.
+  labelChecks: string[];
 }
 
 export interface ItemShare {
@@ -73,6 +79,9 @@ export interface ActiveList {
   onHand: ListFood[];
   // Foods marked Running low, which the next Build shopping list adds.
   runningLow: ListFood[];
+  // Every food whose label is read for an allergen (D80), so a line added while offline can say
+  // "Check label" before the server has seen it.
+  labelMarks: LabelMark[];
 }
 
 // Patch shape for `updateItem` — only these scalar fields are editable. Quantity
@@ -107,6 +116,7 @@ function toItem(
     position: row.position,
     buyUnit,
     shares: [],
+    labelChecks: [],
   };
 }
 
@@ -155,9 +165,17 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     householdId,
     rows.map((r) => r.item.id),
   );
+  // Read from the food's marks each time, so a line added by hand, merged or built before the
+  // mark was set says it too, and a mark removed stops saying it (D80).
+  const checks = await labelChecksTx(
+    tx,
+    householdId,
+    rows.flatMap((r) => (r.item.foodId ? [r.item.foodId] : [])),
+  );
   const items = rows.map((r) => ({
     ...toItem(r.item, toBuyUnit(r.buyUnit, r.buyUnitSize, r.buyUnitOf)),
     shares: shares.get(r.item.id) ?? [],
+    labelChecks: r.item.foodId ? (checks.get(r.item.foodId) ?? []).map((c) => c.label) : [],
   }));
   const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
   const marked = await tx
@@ -176,11 +194,26 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     name,
     department,
   });
+  const labelled = await tx
+    .selectDistinct({ foodId: food.id, normalizedName: food.normalizedName })
+    .from(foodLabelCheck)
+    .innerJoin(food, eq(food.id, foodLabelCheck.foodId))
+    .where(eq(foodLabelCheck.householdId, householdId));
+  const labelChecksByFood = await labelChecksTx(
+    tx,
+    householdId,
+    labelled.map((f) => f.foodId),
+  );
   return {
     list,
     items,
     onHand: marked.filter((f) => f.alwaysHave && !waiting.has(f.foodId)).map(plain),
     runningLow: marked.filter((f) => f.needNext).map(plain),
+    labelMarks: labelled.map((f) => ({
+      foodId: f.foodId,
+      normalizedName: f.normalizedName,
+      labels: (labelChecksByFood.get(f.foodId) ?? []).map((c) => c.label),
+    })),
   };
 }
 

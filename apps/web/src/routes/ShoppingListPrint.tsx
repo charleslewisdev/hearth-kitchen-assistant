@@ -3,7 +3,14 @@ import paper from '../app/PrintPortal.module.css';
 import styles from './ShoppingListPrint.module.css';
 
 /** One line on the printed list, its amount already written as the list shows it. */
-export type PrintedItem = { id: string; name: string; note: string | null; amount: string };
+export type PrintedItem = {
+  id: string;
+  name: string;
+  note: string | null;
+  // "Check label: corn" (D80), printed in bold so it is read in the aisle.
+  labelCheck?: string | null;
+  amount: string;
+};
 
 /**
  * The shopping list laid out for paper: the day, then what is still to buy, department by
@@ -39,6 +46,9 @@ export function ShoppingListPrint({
                   <span className={styles.name}>
                     {item.name}
                     {item.note && <span className={styles.note}>, {item.note}</span>}
+                    {item.labelCheck && (
+                      <strong className={styles.labelCheck}> ({item.labelCheck})</strong>
+                    )}
                   </span>
                   {item.amount && <span className={styles.amount}>{item.amount}</span>}
                 </li>
