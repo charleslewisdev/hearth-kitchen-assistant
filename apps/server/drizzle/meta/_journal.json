@@ -183,6 +183,13 @@
       "when": 1796599970105,
       "tag": "0025_allergen_word_levels",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796645589343,
+      "tag": "0026_allergens_checked",
+      "breakpoints": true
     }
   ]
 }

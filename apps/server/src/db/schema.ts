@@ -384,6 +384,10 @@ export const mealPlanEntry = pgTable(
     servings: integer('servings').notNull(),
     addedToListAt: timestamp('added_to_list_at', { withTimezone: true }),
     listServings: integer('list_servings'),
+    // "I've checked" on this meal's allergen warning: the key of the warning the cook saw. The
+    // warning folds while the current key matches, and opens again once the recipe, the day,
+    // the meal or the allergens found change the key (D66, `allergenKey` in repo/plan.ts).
+    allergensCheckedKey: text('allergens_checked_key'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
