@@ -16,6 +16,7 @@ vi.mock('../lib/trpc', () => ({
       toggleChecked: { useMutation: vi.fn() },
       removeItem: { useMutation: vi.fn() },
       setAmount: { useMutation: vi.fn() },
+      setStore: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       clearChecked: { useMutation: vi.fn() },
       addFood: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       markAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
@@ -120,6 +121,74 @@ describe('ShoppingList', () => {
     renderList();
     expect(screen.getByText('instead of cornstarch')).toBeInTheDocument();
     expect(screen.getByText(/pick a swap for baking powder/)).toBeInTheDocument();
+  });
+
+  it('groups by store in trip order, any store last, and shows the brand (D69)', () => {
+    useGetQuery.mockReturnValue({
+      data: {
+        list: { id: 'l1' },
+        stores: [
+          { id: 's1', name: 'Fresh Market' },
+          { id: 's2', name: 'Big Box' },
+        ],
+        items: [
+          makeItem({ id: 'i1', name: 'paper towels', department: 'Household', storeId: 's2' }),
+          makeItem({
+            id: 'i2',
+            name: 'butter',
+            storeId: 's1',
+            preferredBrand: 'Kerry',
+            brandOnly: true,
+          }),
+          makeItem({ id: 'i3', name: 'rice', department: 'Pantry', storeId: null }),
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderList();
+    const stores = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    expect(stores).toEqual(['Fresh Market', 'Big Box', 'Any store']);
+    expect(screen.getByText('Kerry only')).toBeInTheDocument();
+  });
+
+  it('puts a line whose store is gone under Any store', () => {
+    useGetQuery.mockReturnValue({
+      data: {
+        list: { id: 'l1' },
+        stores: [{ id: 's1', name: 'Fresh Market' }],
+        items: [makeItem({ id: 'i1', name: 'milk', storeId: 's-removed' })],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderList();
+    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+      'Any store',
+    ]);
+  });
+
+  it('picks a line’s store from its menu (D69)', () => {
+    const setStore = vi.fn();
+    (trpc.shoppingList.setStore.useMutation as unknown as Mock).mockReturnValue({
+      mutate: setStore,
+      isPending: false,
+    });
+    useGetQuery.mockReturnValue({
+      data: {
+        list: { id: 'l1' },
+        stores: [{ id: 's1', name: 'Fresh Market' }],
+        items: [makeItem({ id: 'i1', name: 'milk', foodStoreId: 's1', storeId: 's1' })],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderList();
+    fireEvent.click(screen.getByRole('button', { name: 'More for milk' }));
+    const pick = screen.getByLabelText('Store for milk');
+    expect(within(pick).getByRole('option', { name: 'Usual (Fresh Market)' })).toBeInTheDocument();
+    fireEvent.change(pick, { target: { value: 's1' } });
+    expect(setStore).toHaveBeenCalledWith({ itemId: 'i1', storeId: 's1' });
   });
 
   it('keeps “Check label” on a line once it is ticked', () => {
@@ -314,6 +383,28 @@ describe('changes show at once, and survive a dropped signal', () => {
     expect(cache.current()?.items).toContainEqual(
       expect.objectContaining({ foodId: 'f-starch', labelChecks: ['Corn'] }),
     );
+  });
+
+  it('moves a line to a store at once, and back to its usual store (D69)', async () => {
+    const cache = withCache([
+      makeItem({ id: 'i1', name: 'milk', foodStoreId: 's1', storeId: 's1', ownStoreId: null }),
+    ]);
+    mockQuery([makeItem({ id: 'i1', name: 'milk' })]);
+    renderList();
+    const opts = (trpc.shoppingList.setStore.useMutation as unknown as Mock).mock.calls.at(
+      -1,
+    )?.[0] as {
+      onMutate: (input: unknown) => Promise<{ previous: unknown }>;
+      onError: (err: unknown, input: unknown, context: unknown) => void;
+    };
+    const context = await opts.onMutate({ itemId: 'i1', storeId: 's2' });
+    expect(cache.current()?.items[0]).toMatchObject({ storeId: 's2', ownStoreId: 's2' });
+    await opts.onMutate({ itemId: 'i1', storeId: null });
+    expect(cache.current()?.items[0]).toMatchObject({ storeId: 's1', ownStoreId: null });
+    // Refused (the store was removed on another phone): back as it was, and said.
+    act(() => opts.onError(new Error('gone'), { itemId: 'i1', storeId: 's2' }, context));
+    expect(cache.current()?.items[0]).toMatchObject({ storeId: 's1', ownStoreId: null });
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t move that to another store');
   });
 
   it('says so while the phone is offline', () => {

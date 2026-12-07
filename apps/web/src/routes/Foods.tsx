@@ -9,7 +9,7 @@ import {
   unitLabel,
   type BuyUnit,
 } from '@hearth/shared';
-import { FOOD_NAME_TAKEN_MESSAGE } from '@hearth/server/src/messages';
+import { FOOD_NAME_TAKEN_MESSAGE, STORE_NAME_TAKEN_MESSAGE } from '@hearth/server/src/messages';
 import { trpc } from '../lib/trpc';
 import styles from './Foods.module.css';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
@@ -26,6 +26,10 @@ type Food = {
   uses: number;
   // Allergens its label is read for every time it is bought (D80).
   labelChecks?: Array<{ allergenId: string; label: string }>;
+  // Where it is usually bought, the brand preferred, and whether only that brand will do (D69).
+  usualStoreId?: string | null;
+  preferredBrand?: string | null;
+  brandOnly?: boolean;
 };
 
 /** The select's value for "no department", which the list shows as Other. */
@@ -99,6 +103,7 @@ export function Foods() {
         </button>
       )}
       <MergeSuggestions onChange={refresh} />
+      <Stores />
       <Brands />
       <input
         className={styles.search}
@@ -343,6 +348,7 @@ function FoodEditor({
         </button>
       </div>
       <BuyUnitEditor food={food} onChange={onChange} />
+      <StoreBrandEditor food={food} onChange={onChange} />
       {food.uses === 0 && (
         <button type="button" className={styles.textButton} onClick={() => void doRemove()}>
           Delete this unused food
@@ -717,5 +723,269 @@ function Brands() {
         </p>
       )}
     </details>
+  );
+}
+
+/**
+ * The stores the household shops at, in trip order (D69): the shopping list groups by them, then
+ * by department, with "Any store" last. Removing one sends its foods and lines to any store, so it
+ * asks once more.
+ */
+function Stores() {
+  const utils = trpc.useUtils();
+  const stores = trpc.store.list.useQuery();
+  const refresh = () =>
+    Promise.all([
+      utils.store.list.invalidate(),
+      utils.food.all.invalidate(),
+      utils.shoppingList.get.invalidate(),
+    ]);
+  const add = trpc.store.add.useMutation({ onSettled: refresh });
+  const move = trpc.store.move.useMutation({ onSettled: refresh });
+  const remove = trpc.store.remove.useMutation({ onSettled: refresh });
+  const rename = trpc.store.rename.useMutation({ onSettled: refresh });
+  const [name, setName] = useState('');
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  const all = stores.data ?? [];
+  // As the server cleans a name: trimmed, runs of spaces as one, case aside.
+  const key = (n: string) =>
+    n
+      .trim()
+      .split(' ')
+      .filter((w) => w !== '')
+      .join(' ')
+      .toLowerCase();
+  const taken = all.some((s) => key(s.name) === key(name));
+  const clash = [add.error, rename.error].some(
+    (e) => (e as { message?: string } | null)?.message === STORE_NAME_TAKEN_MESSAGE,
+  );
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const value = name.trim();
+    if (!value || taken) return;
+    add.mutate({ name: value }, { onSuccess: () => setName('') });
+  }
+
+  return (
+    <details className={styles.brands}>
+      <summary className={styles.sectionTitle}>
+        Stores{all.length > 0 ? ` (${all.length})` : ''}
+      </summary>
+      <p className={styles.lead}>
+        Add the stores you shop at, in the order you visit them. The shopping list groups by store,
+        then by aisle. Pick a food’s usual store under Edit.
+      </p>
+      {all.length > 0 && (
+        <ol className={styles.brandList}>
+          {all.map((st, i) => (
+            <li key={st.id}>
+              {renaming?.id === st.id ? (
+                <form
+                  className={styles.editRow}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const value = renaming.name.trim();
+                    if (!value) return;
+                    rename.mutate(
+                      { id: st.id, name: value },
+                      { onSuccess: () => setRenaming(null) },
+                    );
+                  }}
+                >
+                  <label className={styles.editLabel}>
+                    New name for {st.name}
+                    <input
+                      value={renaming.name}
+                      maxLength={40}
+                      autoFocus
+                      onChange={(e) => setRenaming({ id: st.id, name: e.target.value })}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className={styles.button}
+                    disabled={!renaming.name.trim() || rename.isPending}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.textButton}
+                    onClick={() => setRenaming(null)}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <span className={styles.brandName}>{st.name}</span>
+                  <button
+                    type="button"
+                    className={styles.textButton}
+                    onClick={() => setRenaming({ id: st.id, name: st.name })}
+                    aria-label={`Rename ${st.name}`}
+                  >
+                    Rename
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className={styles.textButton}
+                disabled={i === 0 || move.isPending}
+                onClick={() => move.mutate({ id: st.id, direction: 'up' })}
+                aria-label={`Move ${st.name} earlier`}
+              >
+                Earlier
+              </button>
+              <button
+                type="button"
+                className={styles.textButton}
+                disabled={i === all.length - 1 || move.isPending}
+                onClick={() => move.mutate({ id: st.id, direction: 'down' })}
+                aria-label={`Move ${st.name} later`}
+              >
+                Later
+              </button>
+              {confirming === st.id ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.textButton}
+                    disabled={remove.isPending}
+                    onClick={() => {
+                      setConfirming(null);
+                      remove.mutate({ id: st.id });
+                    }}
+                    aria-label={`Remove ${st.name}: its foods go to any store`}
+                  >
+                    Remove
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.textButton}
+                    onClick={() => setConfirming(null)}
+                    aria-label={`Keep ${st.name}`}
+                  >
+                    Keep
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.textButton}
+                  onClick={() => setConfirming(st.id)}
+                  aria-label={`Remove ${st.name}…`}
+                >
+                  Remove…
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      <form className={styles.editRow} onSubmit={submit}>
+        <label className={styles.editLabel}>
+          Add a store
+          <input
+            value={name}
+            maxLength={40}
+            autoComplete="off"
+            autoCapitalize="words"
+            enterKeyHint="done"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <button
+          type="submit"
+          className={styles.button}
+          disabled={!name.trim() || taken || add.isPending}
+        >
+          Add store
+        </button>
+      </form>
+      {((taken && name.trim()) || clash) && (
+        <p className={styles.status} role="status">
+          {STORE_NAME_TAKEN_MESSAGE}.
+        </p>
+      )}
+      {!clash && (add.isError || move.isError || remove.isError || rename.isError) && (
+        <p className={styles.error} role="alert">
+          Couldn’t save that. Please try again.
+        </p>
+      )}
+    </details>
+  );
+}
+
+/** A food's usual store, preferred brand, and "brand only" (D69). */
+function StoreBrandEditor({ food, onChange }: { food: Food; onChange: () => void }) {
+  const stores = trpc.store.list.useQuery();
+  const setStore = trpc.food.setStore.useMutation({ onSettled: onChange });
+  const setBrand = trpc.food.setBrand.useMutation({ onSettled: onChange });
+  const [brand, setBrandText] = useState(food.preferredBrand ?? '');
+  const [only, setOnly] = useState(food.brandOnly ?? false);
+  const all = stores.data ?? [];
+
+  function saveBrand(e: FormEvent) {
+    e.preventDefault();
+    const value = brand.trim();
+    setBrand.mutate({ id: food.id, brand: value || null, brandOnly: value !== '' && only });
+  }
+
+  return (
+    <div className={styles.editRow}>
+      {all.length > 0 && (
+        <label className={styles.editLabel}>
+          Usual store
+          <select
+            value={food.usualStoreId ?? ''}
+            disabled={setStore.isPending}
+            onChange={(e) => setStore.mutate({ id: food.id, storeId: e.target.value || null })}
+          >
+            <option value="">Any store</option>
+            {all.map((st) => (
+              <option key={st.id} value={st.id}>
+                {st.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <form className={styles.editRow} onSubmit={saveBrand}>
+        <label className={styles.editLabel}>
+          Preferred brand
+          <input
+            value={brand}
+            maxLength={60}
+            autoComplete="off"
+            autoCapitalize="words"
+            onChange={(e) => {
+              setBrandText(e.target.value);
+              if (!e.target.value.trim()) setOnly(false);
+            }}
+          />
+        </label>
+        <label className={styles.alwaysHave}>
+          <input
+            type="checkbox"
+            checked={only}
+            disabled={!brand.trim()}
+            onChange={(e) => setOnly(e.target.checked)}
+          />
+          Only this brand
+        </label>
+        <button type="submit" className={styles.button} disabled={setBrand.isPending}>
+          Save brand
+        </button>
+      </form>
+      {(setStore.isError || setBrand.isError) && (
+        <p className={styles.error} role="alert">
+          Couldn’t save that. Please try again.
+        </p>
+      )}
+    </div>
   );
 }

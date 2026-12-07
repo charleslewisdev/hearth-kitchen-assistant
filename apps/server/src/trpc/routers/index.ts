@@ -8,6 +8,7 @@ import { planRouter } from './plan';
 import { recipeRouter } from './recipe';
 import { recipeFileRouter } from './recipe-file';
 import { shoppingRouter } from './shopping';
+import { storeRouter } from './store';
 import { tagRouter } from './tag';
 
 export const appRouter = router({
@@ -20,6 +21,7 @@ export const appRouter = router({
   recipe: recipeRouter,
   recipeFile: recipeFileRouter,
   shoppingList: shoppingRouter,
+  store: storeRouter,
   tag: tagRouter,
 });
 export type AppRouter = typeof appRouter;

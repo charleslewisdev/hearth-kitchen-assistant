@@ -47,7 +47,43 @@ type Item = {
   labelChecks?: string[];
   // What a planned meal's swap says about the line (D81); missing on a list kept from before.
   swapNotes?: string[];
+  // Where it is bought (D69): its own pick, else its food's usual store; missing on older copies.
+  storeId?: string | null;
+  ownStoreId?: string | null;
+  foodStoreId?: string | null;
+  preferredBrand?: string | null;
+  brandOnly?: boolean;
 };
+
+type StoreRow = { id: string; name: string };
+type Section = { department: string; items: Item[] };
+
+/**
+ * Unchecked items by store, in the household's trip order, with "Any store" last (D69); each
+ * store's items then by department. With no stores, one group with no name: the list as before.
+ */
+function groupByStore(
+  items: Item[],
+  stores: readonly StoreRow[],
+): Array<{ key: string; name: string | null; sections: Section[] }> {
+  if (stores.length === 0) return [{ key: 'all', name: null, sections: groupByDepartment(items) }];
+  const known = new Set(stores.map((s) => s.id));
+  const groups = [
+    ...stores.map((s) => ({
+      key: s.id,
+      name: s.name,
+      items: items.filter((i) => i.storeId === s.id),
+    })),
+    {
+      key: 'any',
+      name: 'Any store',
+      items: items.filter((i) => !i.storeId || !known.has(i.storeId)),
+    },
+  ];
+  return groups
+    .filter((g) => g.items.length > 0)
+    .map((g) => ({ key: g.key, name: g.name, sections: groupByDepartment(g.items) }));
+}
 
 /** "Check label: corn, milk", or null when nothing is marked. */
 export function labelCheckText(labels: readonly string[] | undefined): string | null {
@@ -223,6 +259,11 @@ export function ShoppingList() {
         // Said at once, offline too, from the household's marks the list last loaded (D80).
         labelChecks: labelsForTypedLine(text, data.labelMarks ?? []),
         swapNotes: [],
+        storeId: null,
+        ownStoreId: null,
+        foodStoreId: null,
+        preferredBrand: null,
+        brandOnly: false,
         position: Number.MAX_SAFE_INTEGER,
       },
     ]),
@@ -232,6 +273,26 @@ export function ShoppingList() {
       items.map((i) => (i.id === itemId ? { ...i, checked } : i)),
     ),
   );
+  // Shows at once, offline too: a set value, so a replay lands the same (D59).
+  const storeUpdates = optimistic<{ itemId: string; storeId: string | null }>(
+    (items, { itemId, storeId }) =>
+      items.map((i) =>
+        i.id === itemId
+          ? { ...i, ownStoreId: storeId, storeId: storeId ?? i.foodStoreId ?? null }
+          : i,
+      ),
+  );
+  const setStore = trpc.shoppingList.setStore.useMutation({
+    ...storeUpdates,
+    onError: (err, input, context) => {
+      storeUpdates.onError(err, input, context);
+      // A store removed on another phone, or a dropped signal: say so, never just jump back.
+      setMoved(null);
+      setNotice('Couldn’t move that to another store. Please try again.');
+    },
+  });
+  // Where the last store pick sent a line, said politely: the line leaves the cook's view.
+  const [moved, setMoved] = useState<string | null>(null);
   const removeItem = trpc.shoppingList.removeItem.useMutation(
     optimistic<{ itemId: string }>((items, { itemId }) => items.filter((i) => i.id !== itemId)),
   );
@@ -299,6 +360,12 @@ export function ShoppingList() {
           // The food's marks from the list last loaded, until the server answers (D80).
           labelChecks: labelsForFood(foodId, data.labelMarks ?? []),
           swapNotes: [],
+          // Its usual store, so it lands in the right group before the server answers.
+          storeId: f.storeId ?? null,
+          ownStoreId: null,
+          foodStoreId: f.storeId ?? null,
+          preferredBrand: null,
+          brandOnly: false,
           position: Number.MAX_SAFE_INTEGER,
         },
       ],
@@ -360,7 +427,18 @@ export function ShoppingList() {
       if (!runningLow || !known) return { ...data, runningLow: rest };
       return {
         ...data,
-        runningLow: [...rest, { foodId, name: known.name, department: known.department }],
+        runningLow: [
+          ...rest,
+          {
+            foodId,
+            name: known.name,
+            department: known.department,
+            storeId:
+              data.onHand.find((f) => f.foodId === foodId)?.storeId ??
+              data.items.find((i) => i.foodId === foodId)?.foodStoreId ??
+              null,
+          },
+        ],
       };
     },
   );
@@ -423,7 +501,8 @@ export function ShoppingList() {
   const items: Item[] = query.data?.items ?? [];
   const unchecked = items.filter((i) => !i.checked);
   const checked = items.filter((i) => i.checked);
-  const sections = groupByDepartment(unchecked);
+  const stores: StoreRow[] = query.data?.stores ?? [];
+  const groups = groupByStore(unchecked, stores);
   // `?? []`: a copy kept on this phone from before these fields existed has neither.
   const onHand = query.data?.onHand ?? [];
   const runningLow = query.data?.runningLow ?? [];
@@ -434,6 +513,12 @@ export function ShoppingList() {
     onSetAmount: (text: string, seen: AmountEdit['seen']) => {
       setNotice(null);
       setAmount.mutate({ itemId: item.id, text, seen });
+    },
+    stores,
+    onStore: (storeId: string | null) => {
+      const to = storeId ?? item.foodStoreId ?? null;
+      setMoved(`Moved ${item.name} to ${stores.find((s) => s.id === to)?.name ?? 'Any store'}.`);
+      setStore.mutate({ itemId: item.id, storeId });
     },
     food: item.foodId
       ? {
@@ -458,16 +543,21 @@ export function ShoppingList() {
       </div>
       {unchecked.length > 0 && (
         <ShoppingListPrint
-          sections={sections.map(({ department, items }) => ({
-            department,
-            items: items.map((item) => ({
-              id: item.id,
-              name: item.name,
-              note: [item.note, ...(item.swapNotes ?? [])].filter(Boolean).join('; ') || null,
-              labelCheck: labelCheckText(item.labelChecks),
-              amount: shownAmount(item),
+          sections={groups.flatMap((g) =>
+            g.sections.map(({ department, items }) => ({
+              department: g.name ? `${g.name} · ${department}` : department,
+              items: items.map((item) => ({
+                id: item.id,
+                name: item.name,
+                brand: item.preferredBrand
+                  ? `${item.preferredBrand}${item.brandOnly ? ' only' : ''}`
+                  : null,
+                note: [item.note, ...(item.swapNotes ?? [])].filter(Boolean).join('; ') || null,
+                labelCheck: labelCheckText(item.labelChecks),
+                amount: shownAmount(item),
+              })),
             })),
-          }))}
+          )}
         />
       )}
 
@@ -506,6 +596,11 @@ export function ShoppingList() {
         </p>
       )}
 
+      {moved && (
+        <p className={styles.srOnly} role="status">
+          {moved}
+        </p>
+      )}
       {notice && (
         <div className={styles.notice} role="alert">
           <span>{notice}</span>
@@ -565,24 +660,33 @@ export function ShoppingList() {
         </div>
       )}
 
-      {sections.map((section) => (
-        <div
-          key={section.department}
-          className={styles.section}
-          style={departmentStyle(section.department)}
-        >
-          <div className={styles.sectionHead}>
-            <h2 className={styles.sectionTitle}>{section.department}</h2>
-            <span className={styles.sectionCount}>
-              {section.items.length}
-              <span className={styles.srOnly}> items</span>
-            </span>
-          </div>
-          <ul className={styles.items}>
-            {section.items.map((item) => (
-              <ItemRow key={item.id} item={item} {...rowActions(item)} />
-            ))}
-          </ul>
+      {groups.map((group) => (
+        <div key={group.key} className={group.name ? styles.storeGroup : undefined}>
+          {group.name && <h2 className={styles.storeTitle}>{group.name}</h2>}
+          {group.sections.map((section) => (
+            <div
+              key={section.department}
+              className={styles.section}
+              style={departmentStyle(section.department)}
+            >
+              <div className={styles.sectionHead}>
+                {group.name ? (
+                  <h3 className={styles.sectionTitle}>{section.department}</h3>
+                ) : (
+                  <h2 className={styles.sectionTitle}>{section.department}</h2>
+                )}
+                <span className={styles.sectionCount}>
+                  {section.items.length}
+                  <span className={styles.srOnly}> items</span>
+                </span>
+              </div>
+              <ul className={styles.items}>
+                {section.items.map((item) => (
+                  <ItemRow key={item.id} item={item} {...rowActions(item)} />
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
       ))}
 
@@ -662,6 +766,8 @@ function ItemRow({
   onToggle,
   onRemove,
   onSetAmount,
+  stores,
+  onStore,
   food,
 }: {
   item: Item;
@@ -669,12 +775,14 @@ function ItemRow({
   onToggle: () => void;
   onRemove: () => void;
   onSetAmount: (text: string, seen: AmountEdit['seen']) => void;
+  stores: readonly StoreRow[];
+  onStore: (storeId: string | null) => void;
   food: FoodActions;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const shares = item.shares ?? [];
   // Detail on request (D63): the ⋯ opens what this line is for and what can be done with it.
-  const hasMenu = food !== null || shares.length > 0;
+  const hasMenu = food !== null || shares.length > 0 || stores.length > 0;
   // Added on this phone and not yet confirmed: the server has no id for it to tick or remove.
   const pending = item.id.startsWith(PENDING_PREFIX);
   const amount = shownAmount(item);
@@ -707,6 +815,12 @@ function ItemRow({
           />
           <span className={styles.itemText}>
             <span className={styles.name}>{item.name}</span>
+            {item.preferredBrand && (
+              <span className={styles.brand}>
+                {item.preferredBrand}
+                {item.brandOnly && ' only'}
+              </span>
+            )}
             {item.note && <span className={styles.note}>{item.note}</span>}
             {(item.swapNotes ?? []).map((n) => (
               <span
@@ -777,6 +891,27 @@ function ItemRow({
                 ))}
               </ul>
             </div>
+          )}
+          {stores.length > 0 && (
+            <label className={styles.storePick}>
+              Buy at
+              <select
+                value={item.ownStoreId ?? ''}
+                onChange={(e) => onStore(e.target.value || null)}
+                aria-label={`Store for ${item.name}`}
+              >
+                <option value="">
+                  {item.foodStoreId
+                    ? `Usual (${stores.find((s) => s.id === item.foodStoreId)?.name ?? 'any store'})`
+                    : 'Any store'}
+                </option>
+                {stores.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           {food && (
             <button

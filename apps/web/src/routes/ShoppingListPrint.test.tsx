@@ -20,6 +20,7 @@ vi.mock('../lib/trpc', () => ({
       markAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       setRunningLow: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       setAmount: { useMutation: vi.fn() },
+      setStore: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
   },
 }));
@@ -124,6 +125,37 @@ describe('Print on the Shop tab', () => {
     showList([item({ id: 'i9', foodId: 'f9', name: 'corn syrup', labelChecks: ['Corn'] })]);
     const lines = Array.from(sheet()!.querySelectorAll('li'), (li) => li.textContent);
     expect(lines).toEqual(['corn syrup (Check label: corn)']);
+  });
+
+  it('prints each store with its aisles, and the brand to buy (D69)', () => {
+    list.get!.useQuery!.mockReturnValue({
+      data: {
+        list: { id: 'l1', householdId: 'h1' },
+        stores: [{ id: 's1', name: 'Fresh Market' }],
+        items: [
+          item({
+            id: 'i1',
+            name: 'butter',
+            department: 'Dairy',
+            storeId: 's1',
+            preferredBrand: 'Kerry',
+            brandOnly: true,
+          }),
+          item({ id: 'i2', name: 'rice', department: 'Pantry', storeId: null }),
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    render(
+      <MemoryRouter>
+        <ShoppingList />
+      </MemoryRouter>,
+    );
+    const headings = Array.from(sheet()!.querySelectorAll('h2'), (h) => h.textContent);
+    expect(headings).toEqual(['Fresh Market · Dairy', 'Any store · Pantry']);
+    const lines = Array.from(sheet()!.querySelectorAll('li'), (li) => li.textContent);
+    expect(lines).toEqual(['butter Kerry only', 'rice']);
   });
 
   it('gives every line a box to tick with a pen', () => {

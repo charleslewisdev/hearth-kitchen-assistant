@@ -6,6 +6,8 @@ import styles from './ShoppingListPrint.module.css';
 export type PrintedItem = {
   id: string;
   name: string;
+  // The preferred brand, "Kerry only" when no other will do (D69).
+  brand?: string | null;
   note: string | null;
   // "Check label: corn" (D80), printed in bold so it is read in the aisle.
   labelCheck?: string | null;
@@ -45,6 +47,7 @@ export function ShoppingListPrint({
                   <span className={styles.box} data-tick-box="" />
                   <span className={styles.name}>
                     {item.name}
+                    {item.brand && <strong className={styles.labelCheck}> {item.brand}</strong>}
                     {item.note && <span className={styles.note}>, {item.note}</span>}
                     {item.labelCheck && (
                       <strong className={styles.labelCheck}> ({item.labelCheck})</strong>
