@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished, type Mock } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { addDays } from '@hearth/shared';
@@ -67,6 +67,29 @@ describe('PlanThisRecipe', () => {
       servings: 6,
     });
     expect(screen.getByRole('status')).toHaveTextContent('Planned for Tomorrow · Lunch');
+  });
+
+  it('defaults to the slot that suggests dinners, however it is named (D67)', () => {
+    const list = trpc.slot.list.useQuery as unknown as Mock;
+    const usual = list.getMockImplementation();
+    list.mockReturnValue({
+      data: [
+        { id: 's-breakfast', name: 'Breakfast', hidden: false, suggestedTypes: ['breakfast'] },
+        { id: 's-supper', name: 'Supper', hidden: false, suggestedTypes: ['dinner'] },
+        { id: 's-late', name: 'Late snack', hidden: false, suggestedTypes: ['snack'] },
+      ],
+    });
+    onTestFinished(() => {
+      list.mockReset();
+      if (usual) list.mockImplementation(usual);
+    });
+    render(
+      <MemoryRouter>
+        <PlanThisRecipe recipeId="r1" servings={4} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add to plan' }));
+    expect(screen.getByLabelText('Meal')).toHaveValue('s-supper');
   });
 
   it('defaults to dinner today, and Cancel closes without planning', () => {

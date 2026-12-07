@@ -628,6 +628,39 @@ describe('Plan', () => {
     );
   });
 
+  it('shows a hidden slot only on a day that holds a meal in it (D67)', () => {
+    const slots = SLOTS.map((s) => (s.name === 'Snack' ? { ...s, hidden: true } : s));
+    mockWeek([entry({ slotId: 's-snack' })], slots);
+    renderPlan();
+    // Its meal's day shows the Snack row; no day offers a Snack pill.
+    expect(screen.getByRole('group', { name: 'Tuesday Snack' })).toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: /^Add to \w+ Snack$/ })).toHaveLength(1);
+    expect(
+      screen.queryByRole('button', { name: 'Add to Wednesday Snack' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('offers the slot’s suggested recipe types first in the picker (D67)', () => {
+    mockWeek([]);
+    useRecipes.mockReturnValue({
+      data: [
+        { id: 'r1', title: 'Pancakes', slug: 'p', servings: 4, mealTypes: ['breakfast'] },
+        { id: 'r2', title: 'Pot roast', slug: 'r', servings: 6, mealTypes: ['dinner'] },
+        { id: 'r3', title: 'Chili', slug: 'c', servings: 6, mealTypes: ['lunch', 'dinner'] },
+      ],
+      isLoading: false,
+    });
+    renderPlan();
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Tuesday Dinner' }));
+    const sheet = screen.getByRole('dialog');
+    const titles = within(sheet)
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+      .filter((t) => /Pancakes|Pot roast|Chili/.test(t ?? ''))
+      .map((t) => t!.replace(/serves.*/, ''));
+    expect(titles).toEqual(['Pot roast', 'Chili', 'Pancakes']);
+  });
+
   it('says when the meals to build are in another week than the one on screen', () => {
     mockWeek([entry({ onList: true })]);
     useToBuild.mockReturnValue({ data: { toAdd: 4, skipped: 0, dates: ['2026-10-01'] } });

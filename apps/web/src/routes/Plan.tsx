@@ -179,8 +179,8 @@ export function Plan() {
 
   const { start } = week.data;
   const entries: Entry[] = week.data.entries;
-  // The household's slots, hidden ones too (D67); a week from an older cache has none, so the day
-  // shows the slots its meals are in.
+  // The household's slots, hidden ones too (D67). The server always sends them; the week is not
+  // kept offline, so a copy from before slots existed cannot reach here.
   const slots: MealSlot[] = week.data.slots ?? [];
   // Until the count loads, or if it cannot, the week on screen still says whether there is work.
   const pending = toBuild.data?.toAdd ?? entries.filter((e) => !e.onList && e.date >= today).length;

@@ -72,6 +72,17 @@ export async function listSlots(householdId: string): Promise<MealSlot[]> {
   return withHousehold(householdId, (tx) => slotsTx(tx, householdId));
 }
 
+/**
+ * Lock every slot of the household, in one order, before a change that reads them all (a move,
+ * a hide). Taken first and as `no key update`, so it neither deadlocks with another such change
+ * nor blocks a meal being planned into a slot (which holds `key share`).
+ */
+async function lockSlotsTx(tx: Tx, householdId: string): Promise<void> {
+  await tx.execute(
+    sql`select id from household_meal_slot where household_id = ${householdId} order by id for no key update`,
+  );
+}
+
 /** NOT_FOUND unless the slot is this household's: a planned meal never points elsewhere. */
 export async function ownSlotTx(tx: Tx, householdId: string, id: string): Promise<void> {
   const [row] = await tx
@@ -154,12 +165,10 @@ export async function moveSlot(
   direction: 'up' | 'down',
 ): Promise<void> {
   await withHousehold(householdId, async (tx) => {
-    await ownSlotTx(tx, householdId, id);
-    await tx.execute(
-      sql`select id from household_meal_slot where household_id = ${householdId} order by id for update`,
-    );
+    await lockSlotsTx(tx, householdId);
     const all = await readSlotsTx(tx, householdId);
     const at = all.findIndex((s) => s.id === id);
+    if (at < 0) throw new TRPCError({ code: 'NOT_FOUND', message: 'Meal slot not found' });
     const to = direction === 'up' ? at - 1 : at + 1;
     if (at < 0 || to < 0 || to >= all.length) return;
     const order = [...all];
@@ -180,10 +189,15 @@ export async function setSlotHidden(
   hidden: boolean,
 ): Promise<void> {
   await withHousehold(householdId, async (tx) => {
-    await ownSlotTx(tx, householdId, id);
+    // Locked first, so two phones hiding the last two shown slots at once can't both pass.
+    await lockSlotsTx(tx, householdId);
+    const all = await readSlotsTx(tx, householdId);
+    if (!all.some((s) => s.id === id)) {
+      throw new TRPCError({ code: 'NOT_FOUND', message: 'Meal slot not found' });
+    }
     if (hidden) {
       // At least one slot stays shown, so the plan always has somewhere to put a meal.
-      const shown = (await readSlotsTx(tx, householdId)).filter((s) => !s.hidden && s.id !== id);
+      const shown = all.filter((s) => !s.hidden && s.id !== id);
       if (shown.length === 0) {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Keep at least one slot shown' });
       }

@@ -34,10 +34,14 @@ export function MealSlotSettings() {
   const all = slots.data ?? [];
   const shownCount = all.filter((s) => !s.hidden).length;
   const taken = name.trim() !== '' && all.some((s) => key(s.name) === key(name));
-  const clash = [add.error, rename.error].some(
-    (e) => (e as { message?: string } | null)?.message === SLOT_NAME_TAKEN_MESSAGE,
-  );
-  const failed = !clash && [add, rename, move, hide, types].some((m) => m.isError);
+  const isClash = (e: unknown) =>
+    (e as { message?: string } | null)?.message === SLOT_NAME_TAKEN_MESSAGE;
+  const addClash = isClash(add.error);
+  const renameClash = isClash(rename.error);
+  const failed =
+    (add.isError && !addClash) ||
+    (rename.isError && !renameClash) ||
+    [move, hide, types].some((m) => m.isError);
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -93,10 +97,18 @@ export function MealSlotSettings() {
                 <button
                   type="button"
                   className={styles.textButton}
-                  onClick={() => setRenaming(null)}
+                  onClick={() => {
+                    rename.reset();
+                    setRenaming(null);
+                  }}
                 >
                   Cancel
                 </button>
+                {renameClash && (
+                  <p className={styles.hint} role="status">
+                    {SLOT_NAME_TAKEN_MESSAGE}.
+                  </p>
+                )}
               </form>
             ) : (
               <div className={styles.inline}>
@@ -191,7 +203,10 @@ export function MealSlotSettings() {
             autoComplete="off"
             autoCapitalize="words"
             placeholder="Packed lunch"
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              add.reset();
+              setName(e.target.value);
+            }}
           />
         </label>
         <button
@@ -202,7 +217,7 @@ export function MealSlotSettings() {
           Add slot
         </button>
       </form>
-      {(taken || clash) && (
+      {(taken || addClash) && (
         <p className={styles.hint} role="status">
           {SLOT_NAME_TAKEN_MESSAGE}.
         </p>

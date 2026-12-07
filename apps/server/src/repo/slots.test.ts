@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
-import { createHousehold, liftHouseholdCap, slotOf } from '../../test/factories';
+import { createHousehold, db, liftHouseholdCap, slotOf } from '../../test/factories';
 import { householdMealSlot } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe } from './recipes';
@@ -95,6 +95,40 @@ describe('meal slots the household defines (D67)', () => {
     expect((await getActiveList(a)).items.map((i) => i.name)).toEqual(['rice']);
     const dinner = await slotOf(a, 'dinner');
     expect((await updateEntry(a, entry.id, { slotId: dinner }))!.slotId).toBe(dinner);
+  });
+
+  it('takes moves and hides from two phones at once without a deadlock or every slot hidden', async () => {
+    const a = await createHousehold();
+    const [b, l, s, d] = await listSlots(a);
+    for (let round = 0; round < 5; round++) {
+      await Promise.all([moveSlot(a, b!.id, 'down'), moveSlot(a, d!.id, 'up')]);
+    }
+    expect(await listSlots(a)).toHaveLength(4);
+    await setSlotHidden(a, b!.id, true);
+    await setSlotHidden(a, s!.id, true);
+    // Lunch and Dinner are the last two shown: hiding both at once leaves one.
+    const results = await Promise.allSettled([
+      setSlotHidden(a, l!.id, true),
+      setSlotHidden(a, d!.id, true),
+    ]);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    expect((await listSlots(a)).filter((x) => !x.hidden)).toHaveLength(1);
+  });
+
+  it('lets a household with slots and planned meals be deleted', async () => {
+    const a = await createHousehold();
+    const soup = await createRecipe(a, { title: 'Soup', servings: 2 });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 2,
+    });
+    await db.execute(sql`delete from organization where id = ${a}`);
+    const left = await db.execute(
+      sql`select count(*)::int as n from household_meal_slot where household_id = ${a}`,
+    );
+    expect(left.rows[0]).toEqual({ n: 0 });
   });
 
   it('keeps households apart', async () => {

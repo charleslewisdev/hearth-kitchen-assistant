@@ -41,6 +41,7 @@ beforeEach(() => {
       isPending: false,
       isError: false,
       error: null,
+      reset: vi.fn(),
     });
   }
   (trpc.useUtils as unknown as Mock).mockReturnValue({

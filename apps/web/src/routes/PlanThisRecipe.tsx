@@ -27,12 +27,16 @@ export function PlanThisRecipe({ recipeId, servings }: { recipeId: string; servi
   const today = localToday();
   const [open, setOpen] = useState(false);
   const [date, setDate] = useState(today);
-  // The household's shown slots (D67); Dinner first picked when there is one, as before.
+  // The household's shown slots (D67). The first pick is the slot that suggests dinners, however
+  // the household named it, else the last shown slot of the day.
   const slotList = trpc.slot.list.useQuery(undefined, { enabled: open });
   const shown = (slotList.data ?? []).filter((s) => !s.hidden);
   const [picked, setPicked] = useState<string | null>(null);
   const slotId =
-    picked ?? shown.find((s) => s.name.toLowerCase() === 'dinner')?.id ?? shown[0]?.id ?? null;
+    (picked !== null && shown.some((s) => s.id === picked) ? picked : null) ??
+    shown.find((s) => s.suggestedTypes?.includes('dinner'))?.id ??
+    shown.at(-1)?.id ??
+    null;
   const slotName = shown.find((s) => s.id === slotId)?.name ?? '';
   const [planned, setPlanned] = useState<string | null>(null);
   const utils = trpc.useUtils();
@@ -100,6 +104,16 @@ export function PlanThisRecipe({ recipeId, servings }: { recipeId: string; servi
           ))}
         </select>
       </label>
+      {slotList.isLoading && (
+        <p className={styles.confirmation} role="status">
+          Loading your meal slots…
+        </p>
+      )}
+      {slotList.isError && (
+        <p className={styles.error} role="alert">
+          Couldn’t load your meal slots. Please try again.
+        </p>
+      )}
       <div className={styles.confirmActions}>
         <button type="button" className={styles.secondaryButton} onClick={() => setOpen(false)}>
           Cancel
