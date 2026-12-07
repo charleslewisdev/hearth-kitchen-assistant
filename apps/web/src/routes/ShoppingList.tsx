@@ -10,6 +10,8 @@ import {
 import { Link } from 'react-router-dom';
 import {
   inBuyUnits,
+  labelsForFood,
+  labelsForTypedLine,
   listAmountText,
   MAX_LIST_AMOUNT_LENGTH,
   parseListAmount,
@@ -182,13 +184,13 @@ export function ShoppingList() {
   type ListData = NonNullable<typeof query.data>;
   type ServerItem = ListData['items'][number];
   const optimistic = <T,>(
-    apply: (items: ServerItem[], input: T, list: ListData['list']) => ServerItem[],
+    apply: (items: ServerItem[], input: T, list: ListData['list'], data: ListData) => ServerItem[],
   ) => ({
     onMutate: async (input: T) => {
       await utils.shoppingList.get.cancel();
       const previous = utils.shoppingList.get.getData();
       utils.shoppingList.get.setData(undefined, (old: ListData | undefined) =>
-        old ? { ...old, items: apply(old.items, input, old.list) } : old,
+        old ? { ...old, items: apply(old.items, input, old.list, old) } : old,
       );
       return { previous };
     },
@@ -199,7 +201,7 @@ export function ShoppingList() {
   });
 
   const addItem = trpc.shoppingList.addItem.useMutation(
-    optimistic<{ text: string }>((items, { text }, list) => [
+    optimistic<{ text: string }>((items, { text }, list, data) => [
       ...items,
       {
         id: `${PENDING_PREFIX}${text}`,
@@ -216,7 +218,8 @@ export function ShoppingList() {
         sourceRecipeId: null,
         buyUnit: null,
         shares: [],
-        labelChecks: [],
+        // Said at once, offline too, from the household's marks the list last loaded (D80).
+        labelChecks: labelsForTypedLine(text, data.labelMarks ?? []),
         position: Number.MAX_SAFE_INTEGER,
       },
     ]),
@@ -290,8 +293,8 @@ export function ShoppingList() {
           sourceRecipeId: null,
           buyUnit: null,
           shares: [],
-          // The food's marks as another line of it shows them, until the server answers (D80).
-          labelChecks: data.items.find((i) => i.foodId === foodId)?.labelChecks ?? [],
+          // The food's marks from the list last loaded, until the server answers (D80).
+          labelChecks: labelsForFood(foodId, data.labelMarks ?? []),
           position: Number.MAX_SAFE_INTEGER,
         },
       ],

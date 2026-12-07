@@ -27,3 +27,4 @@ export * from './brands';
 export * from './food-identity';
 export { splitLeadingDescriptors } from './ingredient-words';
 export * from './allergens';
+export * from './label-marks';

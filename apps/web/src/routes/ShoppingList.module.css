@@ -381,9 +381,18 @@
   border: 1px solid var(--color-flag-border);
   font-size: 13px;
   font-weight: 700;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
-.itemDone .itemText,
+/* A ticked line is bought, but its label still had to be read: full colour. */
+.itemDone .labelCheck {
+  color: var(--color-flag-text);
+}
+
+/* Struck name and note, not the whole text, so a "Check label" chip is never struck. */
+.itemDone .name,
+.itemDone .note,
 .itemDone .amount {
   text-decoration: line-through;
   color: var(--color-text-muted);

@@ -444,6 +444,7 @@ describe('Plan', () => {
           },
         ],
         unmatched: ['a splash of mystery syrup'],
+        unchecked: ['Nightshade'],
       },
       isLoading: false,
       isError: false,
@@ -452,10 +453,12 @@ describe('Plan', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Read the label: foods in Tomato Soup' }));
     const sheet = screen.getByRole('dialog', { name: 'Read the label: Tomato Soup' });
     expect(useLabelFoods).toHaveBeenCalledWith({ recipeId: 'r1' });
-    expect(within(sheet).getByLabelText('cornstarch: check for corn')).toBeChecked();
-    fireEvent.click(within(sheet).getByLabelText('corn syrup: check for corn'));
+    expect(within(sheet).getByLabelText('Check the cornstarch label for corn')).toBeChecked();
+    fireEvent.click(within(sheet).getByLabelText('Check the corn syrup label for corn'));
     expect(remember).toHaveBeenCalledWith({ foodId: 'f1', allergenId: 'a1', on: true });
     expect(sheet).toHaveTextContent('a splash of mystery syrup');
+    // An allergen Hearth cannot look for is named, never left to read as none.
+    expect(within(sheet).getByRole('alert')).toHaveTextContent('can’t look for nightshade');
   });
 
   it('says why nothing is offered when an allergy cannot be checked', () => {

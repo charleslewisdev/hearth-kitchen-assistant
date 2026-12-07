@@ -217,7 +217,11 @@ export async function removeAllergenWord(householdId: string, id: string): Promi
 
 // What to look for in this household's meals.
 export async function householdAllergensTx(tx: Tx, householdId: string): Promise<AllergenToFind[]> {
-  return (await allergensTx(tx, householdId)).map((a) => ({
+  return toFind(await allergensTx(tx, householdId));
+}
+
+function toFind(watched: readonly HouseholdAllergen[]): AllergenToFind[] {
+  return watched.map((a) => ({
     label: a.label,
     level: a.level,
     key: a.key,
@@ -492,19 +496,23 @@ export interface LabelFood {
 export async function labelFoods(
   householdId: string,
   recipeId: string,
-): Promise<{ foods: LabelFood[]; unmatched: string[] }> {
+): Promise<{ foods: LabelFood[]; unmatched: string[]; unchecked: string[] }> {
   return withHousehold(householdId, async (tx) => {
     const [own] = await tx
       .select({ id: recipe.id })
       .from(recipe)
       .where(and(eq(recipe.householdId, householdId), eq(recipe.id, recipeId)));
     if (!own) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
+    // One read of the allergens feeds both the matcher and the label-to-row map, so every hit
+    // finds its row.
     const watched = await allergensTx(tx, householdId);
-    const { checkable } = splitCheckable(await householdAllergensTx(tx, householdId));
+    const { checkable, unchecked: notChecked } = splitCheckable(toFind(watched));
+    // Allergens Hearth cannot look for are named, so the sheet never reads as "none" for them.
+    const unchecked = notChecked.map((h) => h.label);
     const byLabel = new Map(watched.map((a) => [a.label.toLowerCase(), a]));
     const foods = new Map<string, LabelFood>();
     const unmatched: string[] = [];
-    if (checkable.length === 0) return { foods: [], unmatched };
+    if (checkable.length === 0) return { foods: [], unmatched, unchecked };
 
     // Every recipe reachable through links, each read once.
     const seen = new Set<string>();
@@ -550,7 +558,11 @@ export async function labelFoods(
         }
         for (const hit of hits) {
           const allergen = byLabel.get(hit.label.toLowerCase());
-          if (!allergen) continue;
+          if (!allergen) {
+            // Cannot happen with one read; if it did, name the line rather than drop it.
+            if (!unmatched.includes(row.rawText)) unmatched.push(row.rawText);
+            continue;
+          }
           const had = entry.allergens.find((a) => a.allergenId === allergen.id);
           if (!had) {
             entry.allergens.push({
@@ -573,6 +585,7 @@ export async function labelFoods(
     return {
       foods: [...foods.values()].sort((x, y) => x.name.localeCompare(y.name)),
       unmatched,
+      unchecked,
     };
   });
 }

@@ -763,10 +763,20 @@ function EntryAllergens({
 function LabelSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const utils = trpc.useUtils();
   const foods = trpc.allergen.labelFoods.useQuery({ recipeId: entry.recipe.id });
+  // The row being saved, so only its box waits for the server.
+  const [saving, setSaving] = useState<string | null>(null);
   const set = trpc.allergen.setLabelCheck.useMutation({
-    onSettled: () =>
-      Promise.all([utils.allergen.labelFoods.invalidate(), utils.shoppingList.get.invalidate()]),
+    onSettled: () => {
+      setSaving(null);
+      return Promise.all([
+        utils.allergen.labelFoods.invalidate(),
+        utils.shoppingList.get.invalidate(),
+        utils.food.all.invalidate(),
+      ]);
+    },
   });
+  const data = foods.data;
+  const rows = data ? data.foods.flatMap((f) => f.allergens.map((a) => ({ f, a }))) : [];
   return (
     <Sheet title={`Read the label: ${entry.recipe.title}`} onClose={onClose}>
       {foods.isLoading && (
@@ -776,46 +786,59 @@ function LabelSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
       )}
       {foods.isError && (
         <p className={styles.error} role="alert">
-          Couldn’t load the foods in this recipe.
+          Couldn’t load the foods in this recipe. Read the labels yourself.
         </p>
       )}
-      {foods.data && (
+      {data && (
         <>
           <p className={styles.status}>
-            A food marked here says “Check label” on the shopping list every time.
+            A ticked food says “Check label” on the shopping list every time it is bought. The
+            warning on the plan stays until you tap I’ve checked.
           </p>
-          {foods.data.foods.length === 0 && foods.data.unmatched.length === 0 && (
-            <p className={styles.status}>No food in this recipe names your allergens.</p>
+          {data.unchecked.length > 0 && (
+            <p className={styles.error} role="alert">
+              Hearth can’t look for {data.unchecked.map((l) => l.toLowerCase()).join(', ')}, so read
+              every label in this recipe for it yourself.
+            </p>
+          )}
+          {rows.length === 0 && (
+            <p className={styles.status}>
+              {data.unmatched.length > 0
+                ? 'None of the foods Hearth knows in this recipe name your allergens.'
+                : 'No food in this recipe names your allergens.'}
+            </p>
           )}
           <ul className={styles.labelFoods}>
-            {foods.data.foods.flatMap((f) =>
-              f.allergens.map((a) => (
-                <li key={`${f.foodId}-${a.allergenId}`}>
+            {rows.map(({ f, a }) => {
+              const key = `${f.foodId}-${a.allergenId}`;
+              return (
+                <li key={key}>
                   <label className={styles.labelFood}>
                     <input
                       type="checkbox"
                       checked={a.checked}
-                      disabled={set.isPending}
-                      onChange={(e) =>
+                      disabled={saving === key}
+                      onChange={(e) => {
+                        setSaving(key);
                         set.mutate({
                           foodId: f.foodId,
                           allergenId: a.allergenId,
                           on: e.target.checked,
-                        })
-                      }
+                        });
+                      }}
                     />
                     <span>
-                      {f.name}: check for {a.label.toLowerCase()}
+                      Check the {f.name} label for {a.label.toLowerCase()}
                     </span>
                   </label>
                 </li>
-              )),
-            )}
+              );
+            })}
           </ul>
-          {foods.data.unmatched.length > 0 && (
+          {data.unmatched.length > 0 && (
             <p className={styles.status}>
-              Not a food Hearth knows, so it can’t remember these: {foods.data.unmatched.join('; ')}
-              . Read their labels yourself.
+              Not a food Hearth knows, so it can’t remember these: {data.unmatched.join('; ')}. Read
+              their labels yourself.
             </p>
           )}
           {set.isError && (

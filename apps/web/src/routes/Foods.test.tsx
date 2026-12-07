@@ -126,8 +126,21 @@ describe('Foods', () => {
     render(<Foods />);
     const row = rowOf('green onions');
     expect(within(row).getByText(/Check label: corn/)).toBeInTheDocument();
+    // One tap only asks; Keep leaves it; Remove then removes.
     fireEvent.click(
-      within(row).getByRole('button', { name: 'Stop checking the green onions label for corn' }),
+      within(row).getByRole('button', { name: 'Remove the corn label check from green onions' }),
+    );
+    expect(forget).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'Keep checking the green onions label for corn' }),
+    );
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'Remove the corn label check from green onions' }),
+    );
+    fireEvent.click(
+      within(row).getByRole('button', {
+        name: 'Remove: stop checking the green onions label for corn',
+      }),
     );
     expect(forget).toHaveBeenCalledWith({ foodId: 'f1', allergenId: 'a1', on: false });
     expect(within(rowOf('scallions')).queryByText(/Check label/)).not.toBeInTheDocument();

@@ -107,6 +107,20 @@ describe('ShoppingList', () => {
     expect(screen.getByText(/Check label: corn, milk/)).toBeInTheDocument();
   });
 
+  it('keeps “Check label” on a line once it is ticked', () => {
+    mockQuery([
+      makeItem({
+        id: 'i1',
+        name: 'corn syrup',
+        foodId: 'f1',
+        checked: true,
+        labelChecks: ['Corn'],
+      }),
+    ]);
+    renderList();
+    expect(screen.getByText(/Check label: corn/)).toBeInTheDocument();
+  });
+
   it('groups items by department, with null-department items under "Other"', () => {
     mockQuery([
       makeItem({ id: 'i1', name: 'Milk', department: 'Dairy' }),
@@ -209,10 +223,13 @@ describe('keeping two phones in step', () => {
 });
 
 describe('changes show at once, and survive a dropped signal', () => {
-  function withCache(items: unknown[]) {
-    let data: { list: { id: string; householdId: string }; items: unknown[] } | undefined = {
+  function withCache(items: unknown[], extra: Record<string, unknown> = {}) {
+    let data:
+      | ({ list: { id: string; householdId: string }; items: unknown[] } & Record<string, unknown>)
+      | undefined = {
       list: { id: 'l1', householdId: 'h1' },
       items,
+      ...extra,
     };
     const get = {
       invalidate: vi.fn(),
@@ -254,6 +271,34 @@ describe('changes show at once, and survive a dropped signal', () => {
     expect(cache.current()?.items).toEqual([
       expect.objectContaining({ name: 'paper towels', checked: false, listId: 'l1' }),
     ]);
+  });
+
+  it('says “Check label” at once on a typed line or an on-hand food that is marked (D80)', async () => {
+    const marks = [
+      { foodId: 'f-syrup', normalizedName: 'corn syrup', labels: ['Corn'] },
+      { foodId: 'f-starch', normalizedName: 'cornstarch', labels: ['Corn'] },
+    ];
+    const cache = withCache([], {
+      labelMarks: marks,
+      onHand: [{ foodId: 'f-starch', name: 'cornstarch', department: null }],
+      runningLow: [],
+    });
+    mockQuery([]);
+    renderList();
+    const add = useAddItem.mock.calls.at(-1)?.[0] as {
+      onMutate: (input: unknown) => Promise<unknown>;
+    };
+    await add.onMutate({ text: 'Acme corn syrup' });
+    expect(cache.current()?.items).toEqual([
+      expect.objectContaining({ name: 'Acme corn syrup', labelChecks: ['Corn'] }),
+    ]);
+    const food = (trpc.shoppingList.addFood.useMutation as unknown as Mock).mock.calls.at(
+      -1,
+    )?.[0] as { onMutate: (input: unknown) => Promise<unknown> };
+    await food.onMutate({ foodId: 'f-starch' });
+    expect(cache.current()?.items).toContainEqual(
+      expect.objectContaining({ foodId: 'f-starch', labelChecks: ['Corn'] }),
+    );
   });
 
   it('says so while the phone is offline', () => {
