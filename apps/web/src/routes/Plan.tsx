@@ -25,6 +25,8 @@ type Entry = {
   // Names the warning as shown; "I've checked" sends it back (D66). Missing on an older cache.
   allergenKey?: string | null;
   allergensChecked?: boolean;
+  // Lines made with something else on this meal (D81); missing on an older cache.
+  swaps?: Array<{ ingredientId: string; original: string; substitute: string | null }>;
   id: string;
   date: string;
   meal: string;
@@ -69,6 +71,8 @@ export function Plan() {
   const [replacing, setReplacing] = useState<Entry | null>(null);
   // A meal whose warning offered "Read the label": the sheet of its foods to remember (D80).
   const [labeling, setLabeling] = useState<Entry | null>(null);
+  // A meal whose warning offered "Swap an ingredient" (D81).
+  const [swapping, setSwapping] = useState<Entry | null>(null);
   // A line about what the last replacement left on the list.
   const [notice, setNotice] = useState<string | null>(null);
   // The meal whose "I've checked" (or its undo) failed, and why: its warning changed meanwhile, or
@@ -382,6 +386,7 @@ export function Plan() {
                           setReplacing(entry);
                         }}
                         onReadLabel={() => setLabeling(entry)}
+                        onSwap={() => setSwapping(entry)}
                         // Today's and earlier meals only: a meal cannot have been cooked yet.
                         {...(entry.date <= today
                           ? {
@@ -456,6 +461,7 @@ export function Plan() {
         />
       )}
       {labeling && <LabelSheet entry={labeling} onClose={() => setLabeling(null)} />}
+      {swapping && <SwapSheet entry={swapping} onClose={() => setSwapping(null)} />}
       {notice && (
         <p className={styles.logged} role="status">
           {notice}
@@ -509,6 +515,7 @@ function EntryRow({
   checkFailed,
   onPickAnother,
   onReadLabel,
+  onSwap,
 }: {
   entry: Entry;
   // Present on a desktop only: the row can be picked up and dropped on another slot.
@@ -524,6 +531,7 @@ function EntryRow({
   checkFailed: { stale: boolean } | null;
   onPickAnother: () => void;
   onReadLabel: () => void;
+  onSwap: () => void;
 }) {
   const title = entry.recipe.title;
   // The servings changed after Build shopping list added this meal (D61): ask, never change the
@@ -572,6 +580,7 @@ function EntryRow({
           failed={checkFailed}
           onPickAnother={onPickAnother}
           onReadLabel={onReadLabel}
+          onSwap={onSwap}
         />
       )}
       <div className={styles.entryControls}>
@@ -657,6 +666,7 @@ function EntryAllergens({
   failed,
   onPickAnother,
   onReadLabel,
+  onSwap,
 }: {
   entry: Entry;
   onChecked: (key: string | null) => void;
@@ -664,6 +674,7 @@ function EntryAllergens({
   failed: { stale: boolean } | null;
   onPickAnother: () => void;
   onReadLabel: () => void;
+  onSwap: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const hits = entry.allergens ?? [];
@@ -683,12 +694,14 @@ function EntryAllergens({
         >
           <span aria-hidden="true">✓ </span>You checked this for {names}
         </button>
+        <SwapList swaps={entry.swaps} />
       </div>
     );
   }
   return (
     <div className={styles.entryAllergens}>
       <AllergenBadges hits={hits} />
+      <SwapList swaps={entry.swaps} />
       <div className={styles.allergenMoves}>
         {entry.allergensChecked ? (
           <>
@@ -734,6 +747,14 @@ function EntryAllergens({
           aria-label={`Read the label: foods in ${title}`}
         >
           Read the label
+        </button>
+        <button
+          type="button"
+          className={styles.textButton}
+          onClick={onSwap}
+          aria-label={`Swap an ingredient in ${title}`}
+        >
+          Swap an ingredient
         </button>
         <button
           type="button"
@@ -844,6 +865,189 @@ function LabelSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
           {set.isError && (
             <p className={styles.error} role="alert">
               Couldn’t save that. Please try again.
+            </p>
+          )}
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+/** A meal's swaps (D81): "cornstarch → arrowroot", or "pick a swap" while none is chosen. */
+function SwapList({ swaps }: { swaps: Entry['swaps'] }) {
+  if (!swaps || swaps.length === 0) return null;
+  return (
+    <ul className={styles.swapList}>
+      {swaps.map((s) => (
+        <li key={s.ingredientId}>
+          {s.substitute === null ? (
+            <>
+              <span className={styles.swapPending}>Pick a swap:</span> {s.original}
+            </>
+          ) : (
+            <>
+              Swapped: {s.original} <span aria-hidden="true">→</span>
+              <span className={styles.visuallyHidden}> for</span> {s.substitute}
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * "Swap an ingredient" (D81): the lines of a meal's recipe that name an allergen, each with
+ * seeded swaps (none that name the household's allergens), a box for something else, and "Not
+ * sure yet", which leaves the original on the list flagged. A meal already on the list changes
+ * it at once.
+ */
+function SwapSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
+  const utils = trpc.useUtils();
+  const lines = trpc.plan.swapLines.useQuery({ entryId: entry.id });
+  // The line being saved, so only its controls wait for the server.
+  const [saving, setSaving] = useState<string | null>(null);
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const set = trpc.plan.setSwap.useMutation({
+    onSettled: () => {
+      setSaving(null);
+      return Promise.all([
+        utils.plan.swapLines.invalidate(),
+        utils.plan.week.invalidate(),
+        utils.shoppingList.get.invalidate(),
+      ]);
+    },
+  });
+  const change = (ingredientId: string, to: { substitute: string | null } | { clear: true }) => {
+    setSaving(ingredientId);
+    set.mutate({ entryId: entry.id, ingredientId, change: to });
+  };
+  return (
+    <Sheet title={`Swap an ingredient: ${entry.recipe.title}`} onClose={onClose}>
+      {lines.isLoading && (
+        <p className={styles.status} role="status">
+          Finding the lines to swap…
+        </p>
+      )}
+      {lines.isError && (
+        <p className={styles.error} role="alert">
+          Couldn’t load this recipe’s lines.
+        </p>
+      )}
+      {lines.data && (
+        <>
+          <p className={styles.status}>
+            A swap is for this meal only, in the recipe’s amount.{' '}
+            {entry.onList
+              ? 'The shopping list changes now.'
+              : 'The shopping list gets it when you build.'}{' '}
+            The warning stays until you tap I’ve checked.
+          </p>
+          {lines.data.unchecked.length > 0 && (
+            <p className={styles.error} role="alert">
+              Hearth can’t look for {lines.data.unchecked.map((l) => l.toLowerCase()).join(', ')},
+              so check every line yourself.
+            </p>
+          )}
+          {lines.data.lines.length === 0 && (
+            <p className={styles.status}>No line in this recipe names your allergens.</p>
+          )}
+          <ul className={styles.swapLines}>
+            {lines.data.lines.map((line) => {
+              const busy = saving === line.ingredientId;
+              const text = typed[line.ingredientId] ?? '';
+              return (
+                <li key={line.ingredientId} className={styles.swapLine}>
+                  <p className={styles.swapOriginal}>
+                    {line.rawText}{' '}
+                    <span className={styles.swapWhy}>
+                      ({line.allergens.map((a) => a.label.toLowerCase()).join(', ')})
+                    </span>
+                  </p>
+                  {line.swap && (
+                    <p className={styles.swapNow}>
+                      {line.swap.substitute === null
+                        ? 'Marked: pick a swap.'
+                        : `Using ${line.swap.substitute} instead.`}
+                      {line.swap.substituteAllergens.length > 0 && (
+                        <span className={styles.swapWarn} role="alert">
+                          {' '}
+                          ⚠ {line.swap.substitute} names{' '}
+                          {line.swap.substituteAllergens.map((l) => l.toLowerCase()).join(', ')}{' '}
+                          too.
+                        </span>
+                      )}{' '}
+                      <button
+                        type="button"
+                        className={styles.textButton}
+                        disabled={busy}
+                        onClick={() => change(line.ingredientId, { clear: true })}
+                        aria-label={`Take the swap off ${line.rawText}`}
+                      >
+                        Take the swap off
+                      </button>
+                    </p>
+                  )}
+                  <div className={styles.swapChoices}>
+                    {line.suggestions.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        className={styles.textButton}
+                        disabled={busy || line.swap?.substitute === s}
+                        onClick={() => change(line.ingredientId, { substitute: s })}
+                        aria-label={`Use ${s} instead of ${line.rawText}`}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                    {line.swap?.substitute !== null && (
+                      <button
+                        type="button"
+                        className={styles.textButton}
+                        disabled={busy}
+                        onClick={() => change(line.ingredientId, { substitute: null })}
+                        aria-label={`Not sure yet what to use instead of ${line.rawText}`}
+                      >
+                        Not sure yet
+                      </button>
+                    )}
+                  </div>
+                  <form
+                    className={styles.swapOther}
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = text.trim();
+                      if (!value) return;
+                      change(line.ingredientId, { substitute: value });
+                      setTyped((t) => ({ ...t, [line.ingredientId]: '' }));
+                    }}
+                  >
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={text}
+                      onChange={(e) =>
+                        setTyped((t) => ({ ...t, [line.ingredientId]: e.target.value }))
+                      }
+                      placeholder="Something else"
+                      aria-label={`Something else instead of ${line.rawText}`}
+                    />
+                    <button
+                      type="submit"
+                      className={styles.textButton}
+                      disabled={busy || !text.trim()}
+                    >
+                      Use this
+                    </button>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+          {set.isError && (
+            <p className={styles.error} role="alert">
+              Couldn’t save that swap. Please try again.
             </p>
           )}
         </>

@@ -28,3 +28,4 @@ export * from './food-identity';
 export { splitLeadingDescriptors } from './ingredient-words';
 export * from './allergens';
 export * from './label-marks';
+export * from './allergen-swaps';

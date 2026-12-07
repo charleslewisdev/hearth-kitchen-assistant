@@ -493,90 +493,146 @@ export interface LabelFood {
  * label" offers to remember (D80). A matching line with no food is returned as its text, since
  * there is nothing to remember it on. An allergen that cannot be checked has no food to name.
  */
+/** The household allergens Hearth can look for, as the matcher takes them. */
+export async function checkableAllergensTx(tx: Tx, householdId: string): Promise<AllergenToFind[]> {
+  return splitCheckable(await householdAllergensTx(tx, householdId)).checkable;
+}
+
+/** A recipe line, in the recipe or one it links to, that names a household allergen. */
+export interface MatchingLine {
+  ingredientId: string;
+  recipeId: string;
+  rawText: string;
+  foodId: string | null;
+  foodName: string | null;
+  allergens: Array<{
+    allergenId: string;
+    key: string | null;
+    label: string;
+    level: AllergenLevel;
+  }>;
+}
+
+/**
+ * Every line of a recipe, linked recipes followed (each read once, loops included), that names
+ * a household allergen at either level, with the allergen rows it names. One read of the
+ * allergens feeds both the matcher and the label-to-row map, so every hit finds its row.
+ * `unchecked` names allergens Hearth cannot look for, which no line can be said to be free of.
+ * NOT_FOUND for a recipe that is not the household's.
+ */
+export async function matchingLinesTx(
+  tx: Tx,
+  householdId: string,
+  recipeId: string,
+): Promise<{ lines: MatchingLine[]; unchecked: string[] }> {
+  const [own] = await tx
+    .select({ id: recipe.id })
+    .from(recipe)
+    .where(and(eq(recipe.householdId, householdId), eq(recipe.id, recipeId)));
+  if (!own) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
+  const watched = await allergensTx(tx, householdId);
+  const { checkable, unchecked: notChecked } = splitCheckable(toFind(watched));
+  const unchecked = notChecked.map((h) => h.label);
+  const byLabel = new Map(watched.map((a) => [a.label.toLowerCase(), a]));
+  const lines: MatchingLine[] = [];
+  if (checkable.length === 0) return { lines, unchecked };
+
+  const seen = new Set<string>();
+  let next = [recipeId];
+  while (next.length > 0) {
+    for (const id of next) seen.add(id);
+    const rows = await tx
+      .select({
+        ingredientId: recipeIngredient.id,
+        recipeId: recipeIngredient.recipeId,
+        foodId: recipeIngredient.foodId,
+        foodName: food.name,
+        rawText: recipeIngredient.rawText,
+        note: recipeIngredient.note,
+        linkedRecipeId: recipeIngredient.linkedRecipeId,
+      })
+      .from(recipeIngredient)
+      .leftJoin(food, eq(food.id, recipeIngredient.foodId))
+      .where(
+        and(
+          eq(recipeIngredient.householdId, householdId),
+          inArray(recipeIngredient.recipeId, next),
+        ),
+      )
+      .orderBy(asc(recipeIngredient.recipeId), asc(recipeIngredient.position));
+    next = [];
+    for (const row of rows) {
+      if (row.linkedRecipeId !== null && !seen.has(row.linkedRecipeId)) {
+        next.push(row.linkedRecipeId);
+      }
+      const hits = mergeHits(
+        [row.rawText, row.foodName ?? '', row.note ?? ''].map((part) =>
+          findAllergens(part, checkable),
+        ),
+      ).filter((h) => !h.unchecked);
+      if (hits.length === 0) continue;
+      const line: MatchingLine = {
+        ingredientId: row.ingredientId,
+        recipeId: row.recipeId,
+        rawText: row.rawText,
+        foodId: row.foodId,
+        foodName: row.foodName,
+        allergens: [],
+      };
+      for (const hit of hits) {
+        // Cannot miss with one read; if it did, the line still counts as matching, unnamed.
+        const allergen = byLabel.get(hit.label.toLowerCase());
+        line.allergens.push({
+          allergenId: allergen?.id ?? '',
+          key: allergen?.key ?? null,
+          label: hit.label,
+          level: hit.level,
+        });
+      }
+      lines.push(line);
+    }
+    next = [...new Set(next)];
+  }
+  return { lines, unchecked };
+}
+
+/**
+ * The foods in a recipe, linked recipes followed, that name a household allergen: what "Read the
+ * label" offers to remember (D80). A matching line with no food is returned as its text, since
+ * there is nothing to remember it on. Allergens Hearth cannot look for are named, so the sheet
+ * never reads as "none" for them.
+ */
 export async function labelFoods(
   householdId: string,
   recipeId: string,
 ): Promise<{ foods: LabelFood[]; unmatched: string[]; unchecked: string[] }> {
   return withHousehold(householdId, async (tx) => {
-    const [own] = await tx
-      .select({ id: recipe.id })
-      .from(recipe)
-      .where(and(eq(recipe.householdId, householdId), eq(recipe.id, recipeId)));
-    if (!own) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
-    // One read of the allergens feeds both the matcher and the label-to-row map, so every hit
-    // finds its row.
-    const watched = await allergensTx(tx, householdId);
-    const { checkable, unchecked: notChecked } = splitCheckable(toFind(watched));
-    // Allergens Hearth cannot look for are named, so the sheet never reads as "none" for them.
-    const unchecked = notChecked.map((h) => h.label);
-    const byLabel = new Map(watched.map((a) => [a.label.toLowerCase(), a]));
+    const { lines, unchecked } = await matchingLinesTx(tx, householdId, recipeId);
     const foods = new Map<string, LabelFood>();
     const unmatched: string[] = [];
-    if (checkable.length === 0) return { foods: [], unmatched, unchecked };
-
-    // Every recipe reachable through links, each read once.
-    const seen = new Set<string>();
-    let next = [recipeId];
-    while (next.length > 0) {
-      for (const id of next) seen.add(id);
-      const rows = await tx
-        .select({
-          foodId: recipeIngredient.foodId,
-          foodName: food.name,
-          rawText: recipeIngredient.rawText,
-          note: recipeIngredient.note,
-          linkedRecipeId: recipeIngredient.linkedRecipeId,
-        })
-        .from(recipeIngredient)
-        .leftJoin(food, eq(food.id, recipeIngredient.foodId))
-        .where(
-          and(
-            eq(recipeIngredient.householdId, householdId),
-            inArray(recipeIngredient.recipeId, next),
-          ),
-        )
-        .orderBy(asc(recipeIngredient.recipeId), asc(recipeIngredient.position));
-      next = [];
-      for (const row of rows) {
-        if (row.linkedRecipeId !== null && !seen.has(row.linkedRecipeId)) {
-          next.push(row.linkedRecipeId);
-        }
-        const hits = mergeHits(
-          [row.rawText, row.foodName ?? '', row.note ?? ''].map((part) =>
-            findAllergens(part, checkable),
-          ),
-        ).filter((h) => !h.unchecked);
-        if (hits.length === 0) continue;
-        if (row.foodId === null || row.foodName === null) {
-          if (!unmatched.includes(row.rawText)) unmatched.push(row.rawText);
-          continue;
-        }
-        let entry = foods.get(row.foodId);
-        if (!entry) {
-          entry = { foodId: row.foodId, name: row.foodName, allergens: [] };
-          foods.set(row.foodId, entry);
-        }
-        for (const hit of hits) {
-          const allergen = byLabel.get(hit.label.toLowerCase());
-          if (!allergen) {
-            // Cannot happen with one read; if it did, name the line rather than drop it.
-            if (!unmatched.includes(row.rawText)) unmatched.push(row.rawText);
-            continue;
-          }
-          const had = entry.allergens.find((a) => a.allergenId === allergen.id);
-          if (!had) {
-            entry.allergens.push({
-              allergenId: allergen.id,
-              label: allergen.label,
-              level: hit.level,
-              checked: false,
-            });
-          } else if (hit.level === 'avoid') had.level = 'avoid';
-        }
+    for (const line of lines) {
+      const named = line.allergens.filter((a) => a.allergenId !== '');
+      if (line.foodId === null || line.foodName === null || named.length < line.allergens.length) {
+        if (!unmatched.includes(line.rawText)) unmatched.push(line.rawText);
+        if (line.foodId === null || line.foodName === null) continue;
       }
-      next = [...new Set(next)];
+      let entry = foods.get(line.foodId);
+      if (!entry) {
+        entry = { foodId: line.foodId, name: line.foodName, allergens: [] };
+        foods.set(line.foodId, entry);
+      }
+      for (const a of named) {
+        const had = entry.allergens.find((x) => x.allergenId === a.allergenId);
+        if (!had) {
+          entry.allergens.push({
+            allergenId: a.allergenId,
+            label: a.label,
+            level: a.level,
+            checked: false,
+          });
+        } else if (a.level === 'avoid') had.level = 'avoid';
+      }
     }
-
     const checks = await labelChecksTx(tx, householdId, [...foods.keys()]);
     for (const entry of foods.values()) {
       const ids = new Set((checks.get(entry.foodId) ?? []).map((c) => c.allergenId));

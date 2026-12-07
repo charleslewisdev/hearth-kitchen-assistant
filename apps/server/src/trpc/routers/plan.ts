@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { isIsoDate } from '@hearth/shared';
 import { router, protectedProcedure } from '../trpc';
 import * as plan from '../../repo/plan';
+import * as swaps from '../../repo/swaps';
 
 // A calendar day as the client names it. Refined rather than a bare regex so 2026-02-30 is a 400
 // here and not a 500 from Postgres.
@@ -35,6 +36,25 @@ export const planRouter = router({
     .input(z.object({ id: z.string().uuid(), recipeId: z.string().uuid(), servings }))
     .mutation(({ ctx, input }) =>
       plan.replaceRecipe(ctx.householdId, input.id, input.recipeId, input.servings),
+    ),
+  // The lines of a meal's recipe that name an allergen, with this meal's swaps (D81).
+  swapLines: protectedProcedure
+    .input(z.object({ entryId: z.string().uuid() }))
+    .query(({ ctx, input }) => swaps.swapLines(ctx.householdId, input.entryId)),
+  // Swap a line on this meal: something else, none picked yet (null), or take the swap off.
+  setSwap: protectedProcedure
+    .input(
+      z.object({
+        entryId: z.string().uuid(),
+        ingredientId: z.string().uuid(),
+        change: z.union([
+          z.object({ substitute: z.string().trim().min(1).max(80).nullable() }),
+          z.object({ clear: z.literal(true) }),
+        ]),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      swaps.setSwap(ctx.householdId, input.entryId, input.ingredientId, input.change),
     ),
   // "I've checked" on a meal's allergen warning, with the key it was shown; null undoes it (D66).
   setAllergensChecked: protectedProcedure

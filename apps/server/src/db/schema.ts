@@ -422,6 +422,34 @@ export const mealPlanEntry = pgTable(
   }),
 );
 
+// "Swap the ingredient" (D81): on this planned meal, this recipe line is made with something
+// else. `substitute` is what the cook chose, as typed; null means the line is marked for a swap
+// not yet picked, so the list keeps the original flagged "pick a swap". A recipe edit recreates
+// its lines, which clears the swap with them; another recipe in the meal's place clears it too.
+export const planEntrySwap = pgTable(
+  'plan_entry_swap',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: household(),
+    entryId: uuid('entry_id')
+      .notNull()
+      .references(() => mealPlanEntry.id, { onDelete: 'cascade' }),
+    ingredientId: uuid('ingredient_id')
+      .notNull()
+      .references(() => recipeIngredient.id, { onDelete: 'cascade' }),
+    substitute: text('substitute'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    oneEach: uniqueIndex('plan_entry_swap_idx').on(t.entryId, t.ingredientId),
+    byIngredient: index('plan_entry_swap_ingredient_idx').on(t.ingredientId),
+    substituteLength: check(
+      'plan_entry_swap_substitute_length',
+      sql`${t.substitute} is null or char_length(${t.substitute}) between 1 and 80`,
+    ),
+  }),
+);
+
 // Per-household preferences Hearth owns (D45). A table of its own rather than columns on Better
 // Auth's `organization`, whose shape belongs to the auth library. No row means the defaults.
 export const householdSettings = pgTable(

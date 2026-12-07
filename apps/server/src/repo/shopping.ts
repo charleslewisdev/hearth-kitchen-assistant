@@ -18,6 +18,7 @@ import {
   shoppingList,
   shoppingListItem,
   shoppingListItemSource,
+  planEntrySwap,
   recipe,
   recipeIngredient,
   food,
@@ -288,10 +289,22 @@ export interface Candidate {
   name: string;
   quantity: number | null;
   unit: string | null;
-  // No note: "peeled and cut in half" is how to prepare it, not what to buy (D77).
+  // No recipe note: "peeled and cut in half" is how to prepare it, not what to buy (D77). Only a
+  // swap writes one: "instead of cornstarch", or "pick a swap" (D81).
+  note?: string | null;
   department: string | null;
   sourceRecipeId: string;
 }
+
+/** A planned meal's swap, ready to apply to its recipe line (D81). */
+export interface ResolvedSwap {
+  // The food to buy instead; null while no substitute is picked.
+  food: { id: string; name: string; department: string | null; alwaysHave: boolean } | null;
+  note: string;
+}
+
+/** The note a pending swap leaves on the original line. */
+export const PICK_A_SWAP = 'pick a swap';
 
 // Add a recipe's ingredients to the active list, scaled from the recipe's own
 // serving count to `servings`, aggregating where possible. A range buys its high end
@@ -339,6 +352,7 @@ async function recipeCandidates(
   servingsFor: (base: number) => number,
   expanding: ReadonlySet<string>,
   budget: { left: number },
+  swaps: ReadonlyMap<string, ResolvedSwap> = new Map(),
 ): Promise<Candidate[] | null> {
   const [recipeRow] = await tx
     .select({ id: recipe.id, servings: recipe.servings })
@@ -348,6 +362,7 @@ async function recipeCandidates(
 
   const ingredients = await tx
     .select({
+      id: recipeIngredient.id,
       foodId: recipeIngredient.foodId,
       quantity: recipeIngredient.quantity,
       quantityHigh: recipeIngredient.quantityHigh,
@@ -375,8 +390,31 @@ async function recipeCandidates(
     );
     const mode = ing.scalingMode as ScalingMode;
 
+    // A swap on this meal (D81): buy the substitute in the same amount, or, with none picked yet,
+    // keep the original flagged. A swapped line that links a recipe is not expanded.
+    const swap = swaps.get(ing.id);
+    if (swap?.food) {
+      if (swap.food.alwaysHave) continue;
+      candidates.push({
+        foodId: swap.food.id,
+        name: swap.food.name,
+        quantity: scale({ quantity, mode }, servingsChange),
+        unit: ing.unit,
+        note: swap.note,
+        department: swap.food.department,
+        sourceRecipeId: recipeRow.id,
+      });
+      continue;
+    }
+
     const linked = ing.linkedRecipeId;
-    if (linked !== null && !path.has(linked) && path.size <= MAX_LINK_DEPTH && budget.left > 0) {
+    if (
+      swap === undefined &&
+      linked !== null &&
+      !path.has(linked) &&
+      path.size <= MAX_LINK_DEPTH &&
+      budget.left > 0
+    ) {
       budget.left--;
       const perRecipe = ing.unit === null && quantity !== null ? quantity : 1;
       const batches = scale({ quantity: perRecipe, mode }, servingsChange) ?? 1;
@@ -387,6 +425,7 @@ async function recipeCandidates(
         (base) => base * batches,
         path,
         budget,
+        swaps,
       );
       if (expanded) {
         candidates.push(...expanded);
@@ -398,7 +437,7 @@ async function recipeCandidates(
     // Food is judged by the food its line parses to.
     if (isNeverBought(ing.foodName ?? parseIngredientLine(ing.rawText).foodName)) continue;
     // The household always has it (D65): it shows under "Assumed on hand" instead.
-    if (ing.alwaysHave) continue;
+    if (ing.alwaysHave && !swap) continue;
 
     candidates.push({
       foodId: ing.foodId,
@@ -406,6 +445,7 @@ async function recipeCandidates(
       name: ing.foodName ?? ing.rawText,
       quantity: scale({ quantity, mode }, servingsChange),
       unit: ing.unit,
+      ...(swap ? { note: swap.note } : {}),
       department: ing.department,
       sourceRecipeId: recipeRow.id,
     });
@@ -417,6 +457,78 @@ async function recipeCandidates(
 // adds a week of recipes in one transaction and aggregates exactly as adding them one by one.
 // Linked recipes are expanded into their ingredients, and each such item's `sourceRecipeId` is
 // the recipe it came from (the dough, not the pizza).
+// A swap's note joins a line's notes once, kept through later merges (D81).
+async function addNoteTx(
+  tx: Tx,
+  householdId: string,
+  itemId: string,
+  note: string | null | undefined,
+): Promise<void> {
+  if (!note) return;
+  await tx
+    .update(shoppingListItem)
+    .set({
+      note: sql`case
+        when ${shoppingListItem.note} is null or ${shoppingListItem.note} = '' then ${note}
+        when position(${note} in ${shoppingListItem.note}) > 0 then ${shoppingListItem.note}
+        else ${shoppingListItem.note} || '; ' || ${note}
+      end`,
+    })
+    .where(and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.id, itemId)));
+}
+
+/** Put a swap's note on the unchecked lines of a food already on the list (D81). */
+export async function addNoteToFoodTx(
+  tx: Tx,
+  householdId: string,
+  foodId: string | null,
+  note: string,
+): Promise<void> {
+  if (foodId === null) return;
+  const rows = await tx
+    .select({ id: shoppingListItem.id })
+    .from(shoppingListItem)
+    .where(
+      and(
+        eq(shoppingListItem.householdId, householdId),
+        eq(shoppingListItem.foodId, foodId),
+        eq(shoppingListItem.checked, false),
+      ),
+    );
+  for (const row of rows) await addNoteTx(tx, householdId, row.id, note);
+}
+
+/** Take a swap's note off the unchecked lines of a food once the swap no longer applies. */
+export async function removeNoteTx(
+  tx: Tx,
+  householdId: string,
+  foodId: string | null,
+  note: string,
+): Promise<void> {
+  if (foodId === null) return;
+  const rows = await tx
+    .select({ id: shoppingListItem.id, note: shoppingListItem.note })
+    .from(shoppingListItem)
+    .where(
+      and(
+        eq(shoppingListItem.householdId, householdId),
+        eq(shoppingListItem.foodId, foodId),
+        eq(shoppingListItem.checked, false),
+      ),
+    );
+  for (const row of rows) {
+    if (row.note === null || !row.note.includes(note)) continue;
+    const kept = row.note
+      .split('; ')
+      .filter((part) => part !== note)
+      .join('; ');
+    await tx
+      .update(shoppingListItem)
+      .set({ note: kept === '' ? null : kept })
+      .where(and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.id, row.id)));
+  }
+}
+
 export async function addRecipeToListTx(
   tx: Tx,
   householdId: string,
@@ -437,10 +549,79 @@ export async function recipeListCandidates(
   householdId: string,
   recipeId: string,
   servings: number,
+  swaps: ReadonlyMap<string, ResolvedSwap> = new Map(),
 ): Promise<Candidate[] | null> {
-  return recipeCandidates(tx, householdId, recipeId, () => servings, new Set(), {
-    left: MAX_EXPANSIONS,
-  });
+  return recipeCandidates(
+    tx,
+    householdId,
+    recipeId,
+    () => servings,
+    new Set(),
+    { left: MAX_EXPANSIONS },
+    swaps,
+  );
+}
+
+/**
+ * A planned meal's swaps (D81), each with the food to buy (found or made from the typed name)
+ * and the note its list line carries. `override` stands in for the stored swaps, to price a
+ * change before it is saved.
+ */
+export async function entrySwapsTx(
+  tx: Tx,
+  householdId: string,
+  entryId: string,
+  override?: ReadonlyArray<{ ingredientId: string; substitute: string | null }>,
+): Promise<Map<string, ResolvedSwap>> {
+  const stored =
+    override ??
+    (await tx
+      .select({ ingredientId: planEntrySwap.ingredientId, substitute: planEntrySwap.substitute })
+      .from(planEntrySwap)
+      .where(and(eq(planEntrySwap.householdId, householdId), eq(planEntrySwap.entryId, entryId))));
+  const out = new Map<string, ResolvedSwap>();
+  if (stored.length === 0) return out;
+  const originals = await tx
+    .select({ id: recipeIngredient.id, rawText: recipeIngredient.rawText, foodName: food.name })
+    .from(recipeIngredient)
+    .leftJoin(food, eq(food.id, recipeIngredient.foodId))
+    .where(
+      and(
+        eq(recipeIngredient.householdId, householdId),
+        inArray(
+          recipeIngredient.id,
+          stored.map((s) => s.ingredientId),
+        ),
+      ),
+    );
+  const nameOf = new Map(originals.map((o) => [o.id, o.foodName ?? o.rawText]));
+  for (const swap of stored) {
+    const original = nameOf.get(swap.ingredientId);
+    if (original === undefined) continue;
+    if (swap.substitute === null) {
+      out.set(swap.ingredientId, { food: null, note: `${PICK_A_SWAP} for ${original}` });
+      continue;
+    }
+    const parsed = parseIngredientLine(swap.substitute).foodName || swap.substitute;
+    const row = await findOrCreateFood(tx, householdId, parsed);
+    out.set(swap.ingredientId, {
+      food: { id: row.id, name: row.name, department: row.department, alwaysHave: row.alwaysHave },
+      note: `instead of ${original}`,
+    });
+  }
+  return out;
+}
+
+/** A planned meal's list candidates at `servings`, its swaps applied (D81). */
+export async function entryListCandidates(
+  tx: Tx,
+  householdId: string,
+  entry: { id: string; recipeId: string },
+  servings: number,
+  override?: ReadonlyArray<{ ingredientId: string; substitute: string | null }>,
+): Promise<Candidate[] | null> {
+  const swaps = await entrySwapsTx(tx, householdId, entry.id, override);
+  return recipeListCandidates(tx, householdId, entry.recipeId, servings, swaps);
 }
 
 // Put candidates on the active list, each merged into a matching item or added as its own row.
@@ -493,11 +674,13 @@ export async function addCandidatesTx(
         }))
       ) {
         await recordShareTx(tx, householdId, existing.id, candidate);
+        await addNoteTx(tx, householdId, existing.id, candidate.note);
         continue;
       }
       const mergedInto = await mergeInFamily(tx, householdId, list.id, candidate);
       if (mergedInto !== null) {
         await recordShareTx(tx, householdId, mergedInto, candidate);
+        await addNoteTx(tx, householdId, mergedInto, candidate.note);
         continue;
       }
     }
@@ -511,7 +694,7 @@ export async function addCandidatesTx(
         name: candidate.name,
         quantity: candidate.quantity == null ? null : String(candidate.quantity),
         unit: candidate.unit,
-        note: null,
+        note: candidate.note ?? null,
         department: candidate.department,
         checked: false,
         source: 'recipe',
