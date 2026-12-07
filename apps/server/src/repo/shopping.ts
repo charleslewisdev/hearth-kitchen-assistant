@@ -25,6 +25,7 @@ import {
 import { withHousehold, type Tx } from './tenant';
 import { findOrCreateFood, toBuyUnit } from './foods';
 import { householdBrandsTx, moveBrandToNote } from './brands';
+import { labelChecksTx } from './allergens';
 
 export type ItemSource = 'recipe' | 'manual';
 
@@ -50,6 +51,8 @@ export interface ShoppingItem {
   buyUnit: BuyUnit | null;
   // Which recipes need how much of it, in their own units (D63); empty for a typed line.
   shares: ItemShare[];
+  // Allergens to read this food's label for, every time it is bought (D80); empty for none.
+  labelChecks: string[];
 }
 
 export interface ItemShare {
@@ -107,6 +110,7 @@ function toItem(
     position: row.position,
     buyUnit,
     shares: [],
+    labelChecks: [],
   };
 }
 
@@ -155,9 +159,17 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     householdId,
     rows.map((r) => r.item.id),
   );
+  // Read from the food's marks each time, so a line added by hand, merged or built before the
+  // mark was set says it too, and a mark removed stops saying it (D80).
+  const checks = await labelChecksTx(
+    tx,
+    householdId,
+    rows.flatMap((r) => (r.item.foodId ? [r.item.foodId] : [])),
+  );
   const items = rows.map((r) => ({
     ...toItem(r.item, toBuyUnit(r.buyUnit, r.buyUnitSize, r.buyUnitOf)),
     shares: shares.get(r.item.id) ?? [],
+    labelChecks: r.item.foodId ? (checks.get(r.item.foodId) ?? []).map((c) => c.label) : [],
   }));
   const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
   const marked = await tx

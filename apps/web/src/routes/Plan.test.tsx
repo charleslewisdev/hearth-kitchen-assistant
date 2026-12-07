@@ -18,7 +18,11 @@ vi.mock('../lib/trpc', () => ({
       setAllergensChecked: { useMutation: vi.fn() },
       replaceRecipe: { useMutation: vi.fn() },
     },
-    allergen: { allergenFreeRecipes: { useQuery: vi.fn() } },
+    allergen: {
+      allergenFreeRecipes: { useQuery: vi.fn() },
+      labelFoods: { useQuery: vi.fn() },
+      setLabelCheck: { useMutation: vi.fn() },
+    },
     recipe: { list: { useQuery: vi.fn() } },
     shoppingList: { get: { useQuery: vi.fn() } },
     food: {
@@ -43,6 +47,8 @@ const useSync = trpc.plan.syncListServings.useMutation as unknown as Mock;
 const useChecked = trpc.plan.setAllergensChecked.useMutation as unknown as Mock;
 const useFree = trpc.allergen.allergenFreeRecipes.useQuery as unknown as Mock;
 const useReplace = trpc.plan.replaceRecipe.useMutation as unknown as Mock;
+const useLabelFoods = trpc.allergen.labelFoods.useQuery as unknown as Mock;
+const useSetLabel = trpc.allergen.setLabelCheck.useMutation as unknown as Mock;
 const useRecipes = trpc.recipe.list.useQuery as unknown as Mock;
 const useUtils = trpc.useUtils as unknown as Mock;
 const useList = trpc.shoppingList.get.useQuery as unknown as Mock;
@@ -116,6 +122,8 @@ beforeEach(() => {
   useFree.mockReturnValue(checking());
   replaceMutate = vi.fn();
   useReplace.mockReturnValue({ mutate: replaceMutate, isPending: false, isError: false });
+  useLabelFoods.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+  useSetLabel.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false });
   useAdd.mockReturnValue({ mutate: addMutate, isPending: false, isError: false });
   useUpdate.mockReturnValue({ mutate: updateMutate, isPending: false });
   useRemove.mockReturnValue({ mutate: removeMutate, isPending: false });
@@ -410,6 +418,44 @@ describe('Plan', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Use this instead' }));
     expect(replaceMutate).toHaveBeenCalledWith({ id: 'e1', recipeId: 'r2', servings: 6 });
     expect(addMutate).not.toHaveBeenCalled();
+  });
+
+  it('remembers to read a food’s label from the warning (D80)', () => {
+    mockWeek([
+      entry({
+        allergens: [{ label: 'Corn', level: 'avoid', words: ['corn syrup'] }],
+        allergenKey: 'k1',
+      }),
+    ]);
+    const remember = vi.fn();
+    useSetLabel.mockReturnValue({ mutate: remember, isPending: false, isError: false });
+    useLabelFoods.mockReturnValue({
+      data: {
+        foods: [
+          {
+            foodId: 'f1',
+            name: 'corn syrup',
+            allergens: [{ allergenId: 'a1', label: 'Corn', level: 'avoid', checked: false }],
+          },
+          {
+            foodId: 'f2',
+            name: 'cornstarch',
+            allergens: [{ allergenId: 'a1', label: 'Corn', level: 'avoid', checked: true }],
+          },
+        ],
+        unmatched: ['a splash of mystery syrup'],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderPlan();
+    fireEvent.click(screen.getByRole('button', { name: 'Read the label: foods in Tomato Soup' }));
+    const sheet = screen.getByRole('dialog', { name: 'Read the label: Tomato Soup' });
+    expect(useLabelFoods).toHaveBeenCalledWith({ recipeId: 'r1' });
+    expect(within(sheet).getByLabelText('cornstarch: check for corn')).toBeChecked();
+    fireEvent.click(within(sheet).getByLabelText('corn syrup: check for corn'));
+    expect(remember).toHaveBeenCalledWith({ foodId: 'f1', allergenId: 'a1', on: true });
+    expect(sheet).toHaveTextContent('a splash of mystery syrup');
   });
 
   it('says why nothing is offered when an allergy cannot be checked', () => {

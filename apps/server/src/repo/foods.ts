@@ -19,6 +19,7 @@ import {
 import { FOOD_NAME_TAKEN_MESSAGE } from '../messages';
 import { withHousehold } from './tenant';
 import { householdBrandsTx } from './brands';
+import { labelChecksTx } from './allergens';
 import type { Tx } from './tenant';
 
 // Find the canonical `food` row for a raw user-entered name within a household,
@@ -110,6 +111,8 @@ export interface FoodRow {
   buyUnit: BuyUnit | null;
   /** How many recipe ingredient lines point at it. Zero means nothing but maybe a list item. */
   uses: number;
+  /** Allergens its label is read for every time it is bought (D80). */
+  labelChecks: Array<{ allergenId: string; label: string }>;
 }
 
 export async function listFoods(householdId: string): Promise<FoodRow[]> {
@@ -132,10 +135,16 @@ export async function listFoods(householdId: string): Promise<FoodRow[]> {
       .where(eq(food.householdId, householdId))
       .groupBy(food.id)
       .orderBy(asc(food.normalizedName), asc(food.id));
+    const checks = await labelChecksTx(
+      tx,
+      householdId,
+      rows.map((r) => r.id),
+    );
     return rows.map(({ buyUnitName, buyUnitSize, buyUnitOf, ...r }) => ({
       ...r,
       buyUnit: toBuyUnit(buyUnitName, buyUnitSize, buyUnitOf),
       uses: Number(r.uses),
+      labelChecks: checks.get(r.id) ?? [],
     }));
   });
 }
@@ -244,6 +253,13 @@ export async function mergeFoods(
       .where(
         and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.foodId, fromId)),
       );
+    // A label read for an allergen stays read on the food kept (D80).
+    await tx.execute(sql`
+      insert into food_label_check (household_id, food_id, allergen_id)
+      select household_id, ${intoId}, allergen_id from food_label_check
+      where household_id = ${householdId} and food_id = ${fromId}
+      on conflict (food_id, allergen_id) do nothing
+    `);
     await tx.delete(food).where(and(eq(food.householdId, householdId), eq(food.id, fromId)));
   });
 }

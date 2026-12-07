@@ -67,6 +67,8 @@ export function Plan() {
   const [picking, setPicking] = useState<Slot | null>(null);
   // A meal whose warning offered "Pick another recipe": the picker replaces it in place.
   const [replacing, setReplacing] = useState<Entry | null>(null);
+  // A meal whose warning offered "Read the label": the sheet of its foods to remember (D80).
+  const [labeling, setLabeling] = useState<Entry | null>(null);
   // A line about what the last replacement left on the list.
   const [notice, setNotice] = useState<string | null>(null);
   // The meal whose "I've checked" (or its undo) failed, and why: its warning changed meanwhile, or
@@ -379,6 +381,7 @@ export function Plan() {
                           setNotice(null);
                           setReplacing(entry);
                         }}
+                        onReadLabel={() => setLabeling(entry)}
                         // Today's and earlier meals only: a meal cannot have been cooked yet.
                         {...(entry.date <= today
                           ? {
@@ -452,6 +455,7 @@ export function Plan() {
           }}
         />
       )}
+      {labeling && <LabelSheet entry={labeling} onClose={() => setLabeling(null)} />}
       {notice && (
         <p className={styles.logged} role="status">
           {notice}
@@ -504,6 +508,7 @@ function EntryRow({
   checking,
   checkFailed,
   onPickAnother,
+  onReadLabel,
 }: {
   entry: Entry;
   // Present on a desktop only: the row can be picked up and dropped on another slot.
@@ -518,6 +523,7 @@ function EntryRow({
   checking: boolean;
   checkFailed: { stale: boolean } | null;
   onPickAnother: () => void;
+  onReadLabel: () => void;
 }) {
   const title = entry.recipe.title;
   // The servings changed after Build shopping list added this meal (D61): ask, never change the
@@ -565,6 +571,7 @@ function EntryRow({
           checking={checking}
           failed={checkFailed}
           onPickAnother={onPickAnother}
+          onReadLabel={onReadLabel}
         />
       )}
       <div className={styles.entryControls}>
@@ -649,12 +656,14 @@ function EntryAllergens({
   checking,
   failed,
   onPickAnother,
+  onReadLabel,
 }: {
   entry: Entry;
   onChecked: (key: string | null) => void;
   checking: boolean;
   failed: { stale: boolean } | null;
   onPickAnother: () => void;
+  onReadLabel: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const hits = entry.allergens ?? [];
@@ -721,6 +730,14 @@ function EntryAllergens({
         <button
           type="button"
           className={styles.textButton}
+          onClick={onReadLabel}
+          aria-label={`Read the label: foods in ${title}`}
+        >
+          Read the label
+        </button>
+        <button
+          type="button"
+          className={styles.textButton}
           onClick={onPickAnother}
           aria-label={`Pick another recipe instead of ${title}`}
         >
@@ -735,6 +752,80 @@ function EntryAllergens({
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * "Read the label" (D80): the foods in a meal's recipe that name an allergen, each with a switch
+ * to read its label for that allergen every time it is bought. The mark is the food's, so every
+ * list line of it says "Check label: corn", whatever meal or hand put it there.
+ */
+function LabelSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
+  const utils = trpc.useUtils();
+  const foods = trpc.allergen.labelFoods.useQuery({ recipeId: entry.recipe.id });
+  const set = trpc.allergen.setLabelCheck.useMutation({
+    onSettled: () =>
+      Promise.all([utils.allergen.labelFoods.invalidate(), utils.shoppingList.get.invalidate()]),
+  });
+  return (
+    <Sheet title={`Read the label: ${entry.recipe.title}`} onClose={onClose}>
+      {foods.isLoading && (
+        <p className={styles.status} role="status">
+          Finding the foods to check…
+        </p>
+      )}
+      {foods.isError && (
+        <p className={styles.error} role="alert">
+          Couldn’t load the foods in this recipe.
+        </p>
+      )}
+      {foods.data && (
+        <>
+          <p className={styles.status}>
+            A food marked here says “Check label” on the shopping list every time.
+          </p>
+          {foods.data.foods.length === 0 && foods.data.unmatched.length === 0 && (
+            <p className={styles.status}>No food in this recipe names your allergens.</p>
+          )}
+          <ul className={styles.labelFoods}>
+            {foods.data.foods.flatMap((f) =>
+              f.allergens.map((a) => (
+                <li key={`${f.foodId}-${a.allergenId}`}>
+                  <label className={styles.labelFood}>
+                    <input
+                      type="checkbox"
+                      checked={a.checked}
+                      disabled={set.isPending}
+                      onChange={(e) =>
+                        set.mutate({
+                          foodId: f.foodId,
+                          allergenId: a.allergenId,
+                          on: e.target.checked,
+                        })
+                      }
+                    />
+                    <span>
+                      {f.name}: check for {a.label.toLowerCase()}
+                    </span>
+                  </label>
+                </li>
+              )),
+            )}
+          </ul>
+          {foods.data.unmatched.length > 0 && (
+            <p className={styles.status}>
+              Not a food Hearth knows, so it can’t remember these: {foods.data.unmatched.join('; ')}
+              . Read their labels yourself.
+            </p>
+          )}
+          {set.isError && (
+            <p className={styles.error} role="alert">
+              Couldn’t save that. Please try again.
+            </p>
+          )}
+        </>
+      )}
+    </Sheet>
   );
 }
 

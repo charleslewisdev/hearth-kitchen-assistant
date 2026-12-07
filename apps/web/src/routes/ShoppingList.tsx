@@ -41,7 +41,15 @@ type Item = {
   buyUnit?: BuyUnit | null;
   // Which recipes need how much (D63); missing on a list kept from before shares existed.
   shares?: Array<{ recipeId: string; title: string; quantity: number | null; unit: string | null }>;
+  // Allergens to read this food's label for (D80); missing on a list kept from before.
+  labelChecks?: string[];
 };
+
+/** "Check label: corn, milk", or null when nothing is marked. */
+export function labelCheckText(labels: readonly string[] | undefined): string | null {
+  if (!labels || labels.length === 0) return null;
+  return `Check label: ${labels.map((l) => l.toLowerCase()).join(', ')}`;
+}
 
 // Compose the "2 cups", "1 cup", "3" amount prefix. Empty when no quantity. A counted item
 // reads as whole ones to buy ("17 cloves", not "16.17"); the stored quantity stays exact.
@@ -208,6 +216,7 @@ export function ShoppingList() {
         sourceRecipeId: null,
         buyUnit: null,
         shares: [],
+        labelChecks: [],
         position: Number.MAX_SAFE_INTEGER,
       },
     ]),
@@ -281,6 +290,8 @@ export function ShoppingList() {
           sourceRecipeId: null,
           buyUnit: null,
           shares: [],
+          // The food's marks as another line of it shows them, until the server answers (D80).
+          labelChecks: data.items.find((i) => i.foodId === foodId)?.labelChecks ?? [],
           position: Number.MAX_SAFE_INTEGER,
         },
       ],
@@ -446,6 +457,7 @@ export function ShoppingList() {
               id: item.id,
               name: item.name,
               note: item.note,
+              labelCheck: labelCheckText(item.labelChecks),
               amount: shownAmount(item),
             })),
           }))}
@@ -689,6 +701,12 @@ function ItemRow({
           <span className={styles.itemText}>
             <span className={styles.name}>{item.name}</span>
             {item.note && <span className={styles.note}>{item.note}</span>}
+            {labelCheckText(item.labelChecks) && (
+              <span className={styles.labelCheck}>
+                <span aria-hidden="true">⚠ </span>
+                {labelCheckText(item.labelChecks)}
+              </span>
+            )}
           </span>
         </label>
         <button

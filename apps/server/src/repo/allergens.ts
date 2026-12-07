@@ -13,6 +13,7 @@ import {
 } from '@hearth/shared';
 import {
   food,
+  foodLabelCheck,
   mealPlanEntry,
   householdAllergen,
   householdAllergenWord,
@@ -471,5 +472,168 @@ export async function allergenFreeRecipes(
     const free: string[] = [];
     for (const id of ids) if ((await reader.recipeHits(id)).length === 0) free.push(id);
     return { ids: free, unchecked: false };
+  });
+}
+
+// ── Read the label (D80) ────────────────────────────────────────────────────
+
+/** A food in a recipe that names an allergen, and whether its label is checked for each. */
+export interface LabelFood {
+  foodId: string;
+  name: string;
+  allergens: Array<{ allergenId: string; label: string; level: AllergenLevel; checked: boolean }>;
+}
+
+/**
+ * The foods in a recipe, linked recipes followed, that name a household allergen: what "Read the
+ * label" offers to remember (D80). A matching line with no food is returned as its text, since
+ * there is nothing to remember it on. An allergen that cannot be checked has no food to name.
+ */
+export async function labelFoods(
+  householdId: string,
+  recipeId: string,
+): Promise<{ foods: LabelFood[]; unmatched: string[] }> {
+  return withHousehold(householdId, async (tx) => {
+    const [own] = await tx
+      .select({ id: recipe.id })
+      .from(recipe)
+      .where(and(eq(recipe.householdId, householdId), eq(recipe.id, recipeId)));
+    if (!own) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
+    const watched = await allergensTx(tx, householdId);
+    const { checkable } = splitCheckable(await householdAllergensTx(tx, householdId));
+    const byLabel = new Map(watched.map((a) => [a.label.toLowerCase(), a]));
+    const foods = new Map<string, LabelFood>();
+    const unmatched: string[] = [];
+    if (checkable.length === 0) return { foods: [], unmatched };
+
+    // Every recipe reachable through links, each read once.
+    const seen = new Set<string>();
+    let next = [recipeId];
+    while (next.length > 0) {
+      for (const id of next) seen.add(id);
+      const rows = await tx
+        .select({
+          foodId: recipeIngredient.foodId,
+          foodName: food.name,
+          rawText: recipeIngredient.rawText,
+          note: recipeIngredient.note,
+          linkedRecipeId: recipeIngredient.linkedRecipeId,
+        })
+        .from(recipeIngredient)
+        .leftJoin(food, eq(food.id, recipeIngredient.foodId))
+        .where(
+          and(
+            eq(recipeIngredient.householdId, householdId),
+            inArray(recipeIngredient.recipeId, next),
+          ),
+        )
+        .orderBy(asc(recipeIngredient.recipeId), asc(recipeIngredient.position));
+      next = [];
+      for (const row of rows) {
+        if (row.linkedRecipeId !== null && !seen.has(row.linkedRecipeId)) {
+          next.push(row.linkedRecipeId);
+        }
+        const hits = mergeHits(
+          [row.rawText, row.foodName ?? '', row.note ?? ''].map((part) =>
+            findAllergens(part, checkable),
+          ),
+        ).filter((h) => !h.unchecked);
+        if (hits.length === 0) continue;
+        if (row.foodId === null || row.foodName === null) {
+          if (!unmatched.includes(row.rawText)) unmatched.push(row.rawText);
+          continue;
+        }
+        let entry = foods.get(row.foodId);
+        if (!entry) {
+          entry = { foodId: row.foodId, name: row.foodName, allergens: [] };
+          foods.set(row.foodId, entry);
+        }
+        for (const hit of hits) {
+          const allergen = byLabel.get(hit.label.toLowerCase());
+          if (!allergen) continue;
+          const had = entry.allergens.find((a) => a.allergenId === allergen.id);
+          if (!had) {
+            entry.allergens.push({
+              allergenId: allergen.id,
+              label: allergen.label,
+              level: hit.level,
+              checked: false,
+            });
+          } else if (hit.level === 'avoid') had.level = 'avoid';
+        }
+      }
+      next = [...new Set(next)];
+    }
+
+    const checks = await labelChecksTx(tx, householdId, [...foods.keys()]);
+    for (const entry of foods.values()) {
+      const ids = new Set((checks.get(entry.foodId) ?? []).map((c) => c.allergenId));
+      for (const a of entry.allergens) a.checked = ids.has(a.allergenId);
+    }
+    return {
+      foods: [...foods.values()].sort((x, y) => x.name.localeCompare(y.name)),
+      unmatched,
+    };
+  });
+}
+
+/** The allergens each food's label is checked for, by food, labels in order. */
+export async function labelChecksTx(
+  tx: Tx,
+  householdId: string,
+  foodIds: readonly string[],
+): Promise<Map<string, Array<{ allergenId: string; label: string }>>> {
+  const out = new Map<string, Array<{ allergenId: string; label: string }>>();
+  const unique = [...new Set(foodIds)];
+  if (unique.length === 0) return out;
+  const rows = await tx
+    .select({
+      foodId: foodLabelCheck.foodId,
+      allergenId: householdAllergen.id,
+      label: householdAllergen.label,
+    })
+    .from(foodLabelCheck)
+    .innerJoin(householdAllergen, eq(householdAllergen.id, foodLabelCheck.allergenId))
+    .where(and(eq(foodLabelCheck.householdId, householdId), inArray(foodLabelCheck.foodId, unique)))
+    .orderBy(asc(sql`lower(${householdAllergen.label})`));
+  for (const r of rows) {
+    const list = out.get(r.foodId);
+    const item = { allergenId: r.allergenId, label: r.label };
+    if (list) list.push(item);
+    else out.set(r.foodId, [item]);
+  }
+  return out;
+}
+
+// Remember, or forget, to read this food's label for this allergen every time (D80).
+export async function setLabelCheck(
+  householdId: string,
+  foodId: string,
+  allergenId: string,
+  on: boolean,
+): Promise<void> {
+  await withHousehold(householdId, async (tx) => {
+    const [ownedFood] = await tx
+      .select({ id: food.id })
+      .from(food)
+      .where(and(eq(food.householdId, householdId), eq(food.id, foodId)));
+    if (!ownedFood) throw new TRPCError({ code: 'NOT_FOUND', message: 'Food not found' });
+    await ownAllergen(tx, householdId, allergenId);
+    if (on) {
+      await tx
+        .insert(foodLabelCheck)
+        .values({ householdId, foodId, allergenId })
+        .onConflictDoNothing({ target: [foodLabelCheck.foodId, foodLabelCheck.allergenId] });
+    } else {
+      await tx
+        .delete(foodLabelCheck)
+        .where(
+          and(
+            eq(foodLabelCheck.householdId, householdId),
+            eq(foodLabelCheck.foodId, foodId),
+            eq(foodLabelCheck.allergenId, allergenId),
+          ),
+        );
+    }
   });
 }

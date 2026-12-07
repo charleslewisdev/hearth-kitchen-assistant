@@ -24,6 +24,8 @@ type Food = {
   needNext: boolean;
   buyUnit: BuyUnit | null;
   uses: number;
+  // Allergens its label is read for every time it is bought (D80).
+  labelChecks?: Array<{ allergenId: string; label: string }>;
 };
 
 /** The select's value for "no department", which the list shows as Other. */
@@ -47,6 +49,7 @@ export function Foods() {
   const setDepartment = trpc.food.setDepartment.useMutation({ onSuccess: refresh });
   const removeUnused = trpc.food.removeUnused.useMutation({ onSuccess: refresh });
   const setAlwaysHave = trpc.food.setAlwaysHave.useMutation({ onSettled: refresh });
+  const setLabelCheck = trpc.allergen.setLabelCheck.useMutation({ onSettled: refresh });
 
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -150,6 +153,26 @@ export function Foods() {
                 Edit
               </button>
             </div>
+            {(f.labelChecks ?? []).length > 0 && (
+              <div className={styles.labelChecks}>
+                {(f.labelChecks ?? []).map((c) => (
+                  <span key={c.allergenId} className={styles.labelCheck}>
+                    Check label: {c.label.toLowerCase()}
+                    <button
+                      type="button"
+                      className={styles.textButton}
+                      disabled={setLabelCheck.isPending}
+                      onClick={() =>
+                        setLabelCheck.mutate({ foodId: f.id, allergenId: c.allergenId, on: false })
+                      }
+                      aria-label={`Stop checking the ${f.name} label for ${c.label.toLowerCase()}`}
+                    >
+                      Remove
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             {editing === f.id && (
               <FoodEditor
                 food={f}

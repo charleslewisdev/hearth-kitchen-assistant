@@ -307,6 +307,28 @@ export const householdAllergenWord = pgTable(
   }),
 );
 
+// "Read the label" (D80): this food is checked for this allergen on the label every time it is
+// bought, so every shopping-list line of it says "Check label: corn". Remembered per food, since
+// the risk is in the product (a brand's corn syrup), not in the dish.
+export const foodLabelCheck = pgTable(
+  'food_label_check',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: household(),
+    foodId: uuid('food_id')
+      .notNull()
+      .references(() => food.id, { onDelete: 'cascade' }),
+    allergenId: uuid('allergen_id')
+      .notNull()
+      .references(() => householdAllergen.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    oneEach: uniqueIndex('food_label_check_idx').on(t.foodId, t.allergenId),
+    byAllergen: index('food_label_check_allergen_idx').on(t.allergenId),
+  }),
+);
+
 // A brand name a household buys, beyond the ones Hearth ships (`BRANDS`, D78): taken off the
 // front of a food's name into the note, so "Acme Farms milk" is milk.
 export const householdBrand = pgTable(

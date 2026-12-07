@@ -95,6 +95,18 @@ function renderList() {
 }
 
 describe('ShoppingList', () => {
+  it('says “Check label” on a line whose food is marked, and nothing on others (D80)', () => {
+    mockQuery([
+      makeItem({ id: 'i1', name: 'corn syrup', foodId: 'f1', labelChecks: ['Corn', 'Milk'] }),
+      makeItem({ id: 'i2', name: 'rice', foodId: 'f2', labelChecks: [] }),
+      // A list kept on this phone from before label checks.
+      makeItem({ id: 'i3', name: 'beans', foodId: 'f3' }),
+    ]);
+    renderList();
+    expect(screen.getAllByText(/Check label/)).toHaveLength(1);
+    expect(screen.getByText(/Check label: corn, milk/)).toBeInTheDocument();
+  });
+
   it('groups items by department, with null-department items under "Other"', () => {
     mockQuery([
       makeItem({ id: 'i1', name: 'Milk', department: 'Dairy' }),

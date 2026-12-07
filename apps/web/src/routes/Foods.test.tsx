@@ -22,6 +22,9 @@ vi.mock('../lib/trpc', () => ({
       addBrand: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       removeBrand: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
+    allergen: {
+      setLabelCheck: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+    },
   },
 }));
 
@@ -107,6 +110,29 @@ function rowOf(name: string) {
 }
 
 describe('Foods', () => {
+  it('shows a food’s label checks and removes one (D80)', () => {
+    const forget = vi.fn();
+    (trpc.allergen.setLabelCheck.useMutation as unknown as Mock).mockReturnValue({
+      mutate: forget,
+      isPending: false,
+    });
+    (trpc.food.all.useQuery as unknown as Mock).mockReturnValue({
+      data: [
+        { ...FOODS[0], labelChecks: [{ allergenId: 'a1', label: 'Corn' }] },
+        ...FOODS.slice(1),
+      ],
+      isLoading: false,
+    });
+    render(<Foods />);
+    const row = rowOf('green onions');
+    expect(within(row).getByText(/Check label: corn/)).toBeInTheDocument();
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'Stop checking the green onions label for corn' }),
+    );
+    expect(forget).toHaveBeenCalledWith({ foodId: 'f1', allergenId: 'a1', on: false });
+    expect(within(rowOf('scallions')).queryByText(/Check label/)).not.toBeInTheDocument();
+  });
+
   it('lists every food with its uses and says how many have no department', () => {
     render(<Foods />);
     expect(within(rowOf('green onions')).getByText('3 recipe lines')).toBeInTheDocument();
