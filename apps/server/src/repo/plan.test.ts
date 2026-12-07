@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { resetDb } from '../../test/db';
-import { createHousehold, liftHouseholdCap } from '../../test/factories';
+import { createHousehold, liftHouseholdCap, slotOf } from '../../test/factories';
 import { createRecipe, deleteRecipe } from './recipes';
 import { getActiveList, setChecked, updateItem } from './shopping';
 import {
@@ -50,16 +50,37 @@ describe('plan repository: entries', () => {
   it('adds entries and returns only the ones inside the week, in date order', async () => {
     const a = await createHousehold();
     const soup = await createRecipe(a, { title: 'Soup', servings: 4 });
-    await addEntry(a, { date: '2026-09-26', meal: 'dinner', recipeId: soup.id, servings: 2 });
-    await addEntry(a, { date: '2026-09-20', meal: 'lunch', recipeId: soup.id, servings: 4 });
+    await addEntry(a, {
+      date: '2026-09-26',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 2,
+    });
+    await addEntry(a, {
+      date: '2026-09-20',
+      slotId: await slotOf(a, 'lunch'),
+      recipeId: soup.id,
+      servings: 4,
+    });
     // Outside the week on both sides.
-    await addEntry(a, { date: '2026-09-19', meal: 'dinner', recipeId: soup.id, servings: 4 });
-    await addEntry(a, { date: '2026-09-27', meal: 'dinner', recipeId: soup.id, servings: 4 });
+    await addEntry(a, {
+      date: '2026-09-19',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 4,
+    });
+    await addEntry(a, {
+      date: '2026-09-27',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 4,
+    });
 
-    const { entries } = await getWeek(a, WED);
-    expect(entries.map((e) => [e.date, e.meal, e.servings])).toEqual([
-      ['2026-09-20', 'lunch', 4],
-      ['2026-09-26', 'dinner', 2],
+    const { entries, slots } = await getWeek(a, WED);
+    const nameOf = (id: string) => slots.find((s) => s.id === id)!.name;
+    expect(entries.map((e) => [e.date, nameOf(e.slotId), e.servings])).toEqual([
+      ['2026-09-20', 'Lunch', 4],
+      ['2026-09-26', 'Dinner', 2],
     ]);
     expect(entries[0]!.recipe).toEqual({ id: soup.id, slug: 'soup', title: 'Soup', servings: 4 });
     expect(entries[0]!.onList).toBe(false);
@@ -68,10 +89,23 @@ describe('plan repository: entries', () => {
   it('updates servings, day and meal, and removes', async () => {
     const a = await createHousehold();
     const soup = await createRecipe(a, { title: 'Soup', servings: 4 });
-    const e = await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 4 });
+    const e = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 4,
+    });
 
-    const moved = await updateEntry(a, e.id, { servings: 6, date: '2026-09-24', meal: 'lunch' });
-    expect(moved).toMatchObject({ date: '2026-09-24', meal: 'lunch', servings: 6 });
+    const moved = await updateEntry(a, e.id, {
+      servings: 6,
+      date: '2026-09-24',
+      slotId: await slotOf(a, 'lunch'),
+    });
+    expect(moved).toMatchObject({
+      date: '2026-09-24',
+      slotId: await slotOf(a, 'lunch'),
+      servings: 6,
+    });
 
     expect(await removeEntry(a, e.id)).toBe(true);
     expect(await removeEntry(a, e.id)).toBe(false);
@@ -84,7 +118,12 @@ describe('plan repository: entries', () => {
     const b = await createHousehold();
     const theirs = await createRecipe(b, { title: 'Theirs' });
     await expect(
-      addEntry(a, { date: WED, meal: 'dinner', recipeId: theirs.id, servings: 2 }),
+      addEntry(a, {
+        date: WED,
+        slotId: await slotOf(a, 'dinner'),
+        recipeId: theirs.id,
+        servings: 2,
+      }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
@@ -93,7 +132,12 @@ describe('plan repository: entries', () => {
     const a = await createHousehold();
     const b = await createHousehold();
     const theirs = await createRecipe(b, { title: 'Theirs' });
-    const e = await addEntry(b, { date: WED, meal: 'dinner', recipeId: theirs.id, servings: 2 });
+    const e = await addEntry(b, {
+      date: WED,
+      slotId: await slotOf(b, 'dinner'),
+      recipeId: theirs.id,
+      servings: 2,
+    });
 
     expect((await getWeek(a, WED)).entries).toHaveLength(0);
     expect(await updateEntry(a, e.id, { servings: 9 })).toBeNull();
@@ -104,7 +148,12 @@ describe('plan repository: entries', () => {
   it('drops entries when their recipe is deleted', async () => {
     const a = await createHousehold();
     const soup = await createRecipe(a, { title: 'Soup' });
-    await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 2 });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 2,
+    });
     await deleteRecipe(a, soup.id);
     expect((await getWeek(a, WED)).entries).toHaveLength(0);
   });
@@ -127,8 +176,18 @@ describe('plan repository: build shopping list', () => {
       servings: 4,
       ingredientLines: ['2 cup rice'],
     });
-    await addEntry(a, { date: '2026-09-21', meal: 'dinner', recipeId: soup.id, servings: 4 });
-    await addEntry(a, { date: '2026-09-22', meal: 'dinner', recipeId: pilaf.id, servings: 2 });
+    await addEntry(a, {
+      date: '2026-09-21',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 4,
+    });
+    await addEntry(a, {
+      date: '2026-09-22',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: pilaf.id,
+      servings: 2,
+    });
 
     expect(await buildListFromToday(a, '2026-09-20')).toEqual({
       added: 2,
@@ -154,7 +213,12 @@ describe('plan repository: build shopping list', () => {
       servings: 1,
       ingredientLines: ['1 cup rice'],
     });
-    await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 1 });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 1,
+    });
     await buildListFromToday(a, '2026-09-20');
     expect(await buildListFromToday(a, '2026-09-20')).toEqual({
       added: 0,
@@ -163,7 +227,12 @@ describe('plan repository: build shopping list', () => {
     });
     expect((await getActiveList(a)).items.find((i) => i.name === 'rice')?.quantity).toBe(1);
 
-    await addEntry(a, { date: '2026-09-24', meal: 'lunch', recipeId: soup.id, servings: 2 });
+    await addEntry(a, {
+      date: '2026-09-24',
+      slotId: await slotOf(a, 'lunch'),
+      recipeId: soup.id,
+      servings: 2,
+    });
     expect(await buildListFromToday(a, '2026-09-20')).toEqual({
       added: 1,
       runningLow: 0,
@@ -179,11 +248,23 @@ describe('plan repository: build shopping list', () => {
       servings: 1,
       ingredientLines: ['1 cup rice'],
     });
-    const e = await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 1 });
+    const e = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 1,
+    });
     await buildListFromToday(a, '2026-09-20');
 
-    const moved = await updateEntry(a, e.id, { date: '2026-09-25', meal: 'lunch' });
-    expect(moved).toMatchObject({ date: '2026-09-25', meal: 'lunch', onList: true });
+    const moved = await updateEntry(a, e.id, {
+      date: '2026-09-25',
+      slotId: await slotOf(a, 'lunch'),
+    });
+    expect(moved).toMatchObject({
+      date: '2026-09-25',
+      slotId: await slotOf(a, 'lunch'),
+      onList: true,
+    });
     expect(await buildListFromToday(a, '2026-09-20')).toEqual({
       added: 0,
       runningLow: 0,
@@ -196,11 +277,31 @@ describe('plan repository: build shopping list', () => {
     const a = await createHousehold();
     const soup = await createRecipe(a, { title: 'Soup', ingredientLines: ['1 cup rice'] });
     // Today is Wednesday: a meal yesterday, one today and one next week, none on the list yet.
-    await addEntry(a, { date: '2026-09-22', meal: 'dinner', recipeId: soup.id, servings: 1 });
-    await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 1 });
-    await addEntry(a, { date: '2026-09-29', meal: 'dinner', recipeId: soup.id, servings: 1 });
+    await addEntry(a, {
+      date: '2026-09-22',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 1,
+    });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 1,
+    });
+    await addEntry(a, {
+      date: '2026-09-29',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 1,
+    });
     // A month back is a plan never shopped for, not news.
-    await addEntry(a, { date: '2026-08-20', meal: 'dinner', recipeId: soup.id, servings: 1 });
+    await addEntry(a, {
+      date: '2026-08-20',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 1,
+    });
 
     expect(await toBuild(a, WED)).toEqual({ toAdd: 2, skipped: 1, dates: [WED, '2026-09-29'] });
     expect(await buildListFromToday(a, WED)).toEqual({ added: 2, runningLow: 0, skipped: 1 });
@@ -212,8 +313,18 @@ describe('plan repository: build shopping list', () => {
     const a = await createHousehold();
     const soup = await createRecipe(a, { title: 'Soup', ingredientLines: ['1 cup rice'] });
     // Seven days before Wednesday is counted; eight is not.
-    await addEntry(a, { date: '2026-09-16', meal: 'dinner', recipeId: soup.id, servings: 1 });
-    await addEntry(a, { date: '2026-09-15', meal: 'dinner', recipeId: soup.id, servings: 1 });
+    await addEntry(a, {
+      date: '2026-09-16',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 1,
+    });
+    await addEntry(a, {
+      date: '2026-09-15',
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 1,
+    });
     expect(await toBuild(a, WED)).toEqual({ toAdd: 0, skipped: 1, dates: [] });
     // Built on the day it was planned, so it is on the list: not skipped any more.
     await buildListFromToday(a, '2026-09-16');
@@ -225,7 +336,12 @@ describe('plan repository: build shopping list', () => {
     const a = await createHousehold();
     const b = await createHousehold();
     const theirs = await createRecipe(b, { title: 'Theirs', ingredientLines: ['1 cup rice'] });
-    await addEntry(b, { date: WED, meal: 'dinner', recipeId: theirs.id, servings: 1 });
+    await addEntry(b, {
+      date: WED,
+      slotId: await slotOf(b, 'dinner'),
+      recipeId: theirs.id,
+      servings: 1,
+    });
     expect(await buildListFromToday(a, '2026-09-20')).toEqual({
       added: 0,
       runningLow: 0,
@@ -247,7 +363,12 @@ describe('plan repository: servings changed after the build (#12)', () => {
       servings: 2,
       ingredientLines: ['1 cup rice', '2 onions', 'salt to taste'],
     });
-    const entry = await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 2 });
+    const entry = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 2,
+    });
     return { a, soup, entry };
   }
 
@@ -280,7 +401,12 @@ describe('plan repository: servings changed after the build (#12)', () => {
   it('takes the difference off unchecked items and never off checked ones', async () => {
     const { a, soup, entry } = await plannedSoup();
     // A second meal keeps some rice on the list.
-    await addEntry(a, { date: '2026-09-24', meal: 'lunch', recipeId: soup.id, servings: 2 });
+    await addEntry(a, {
+      date: '2026-09-24',
+      slotId: await slotOf(a, 'lunch'),
+      recipeId: soup.id,
+      servings: 2,
+    });
     await buildListFromToday(a, '2026-09-20');
     const onions = (await getActiveList(a)).items.find((i) => i.name.startsWith('onion'))!;
     expect(onions.quantity).toBe(4);
@@ -312,11 +438,16 @@ describe('plan repository: servings changed after the build (#12)', () => {
     });
     const entry = await addEntry(a, {
       date: WED,
-      meal: 'dinner',
+      slotId: await slotOf(a, 'dinner'),
       recipeId: spoons.id,
       servings: 2,
     });
-    await addEntry(a, { date: WED, meal: 'lunch', recipeId: cups.id, servings: 1 });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'lunch'),
+      recipeId: cups.id,
+      servings: 1,
+    });
     await buildListFromToday(a, '2026-09-20');
     // 4 tbsp + 1 cup, kept in cups (D58).
     expect((await getActiveList(a)).items.find((i) => i.name === 'flour')).toMatchObject({
@@ -339,7 +470,12 @@ describe('plan repository: servings changed after the build (#12)', () => {
       servings: 2,
       ingredientLines: ['1 cup rice'],
     });
-    const entry = await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 2 });
+    const entry = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 2,
+    });
     await buildListFromToday(a, '2026-09-20');
     // Hand-edit the rice down, so taking 0.5 cup off empties it.
     const rice = (await getActiveList(a)).items.find((i) => i.name === 'rice')!;

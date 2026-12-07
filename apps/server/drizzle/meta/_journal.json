@@ -211,6 +211,20 @@
       "when": 1796654032325,
       "tag": "0029_stores",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796660299400,
+      "tag": "0030_meal_slots",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796660303981,
+      "tag": "0031_meal_slots_required",
+      "breakpoints": true
     }
   ]
 }

@@ -73,7 +73,7 @@ function entry(over: Record<string, unknown> = {}) {
   return {
     id: 'e1',
     date: '2026-09-22',
-    meal: 'dinner',
+    slotId: 's-dinner',
     servings: 4,
     onList: false,
     listServings: null,
@@ -106,9 +106,18 @@ function freeAnswer(ids: string[], unchecked = false) {
   };
 }
 
-function mockWeek(entries: unknown[]) {
+// The four slots every household starts with (D67).
+const SLOTS = ['Breakfast', 'Lunch', 'Snack', 'Dinner'].map((name) => ({
+  id: `s-${name.toLowerCase()}`,
+  name,
+  position: 0,
+  hidden: false,
+  suggestedTypes: [name.toLowerCase()],
+}));
+
+function mockWeek(entries: unknown[], slots: unknown[] = SLOTS) {
   useWeek.mockReturnValue({
-    data: { start: START, weekStart: 0, entries },
+    data: { start: START, weekStart: 0, slots, entries },
     isLoading: false,
     isError: false,
   });
@@ -223,7 +232,7 @@ describe('Plan', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Add to plan' }));
     expect(addMutate).toHaveBeenCalledWith({
       date: '2026-09-23',
-      meal: 'lunch',
+      slotId: 's-lunch',
       recipeId: 'r2',
       servings: 6,
     });
@@ -640,10 +649,10 @@ describe('Plan', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     const sheet = screen.getByRole('dialog');
     fireEvent.change(within(sheet).getByLabelText('Day'), { target: { value: '2026-09-24' } });
-    fireEvent.change(within(sheet).getByLabelText('Meal'), { target: { value: 'lunch' } });
+    fireEvent.change(within(sheet).getByLabelText('Meal'), { target: { value: 's-lunch' } });
     fireEvent.click(within(sheet).getByRole('button', { name: 'Move' }));
     expect(updateMutate).toHaveBeenCalledWith(
-      { id: 'e1', date: '2026-09-24', meal: 'lunch' },
+      { id: 'e1', date: '2026-09-24', slotId: 's-lunch' },
       expect.anything(),
     );
   });
@@ -666,13 +675,13 @@ describe('Plan', () => {
     mockWeek([entry()]);
     renderPlan();
     const options = useUpdate.mock.lastCall![0];
-    const move = { id: 'e1', date: '2026-09-24', meal: 'lunch' };
+    const move = { id: 'e1', date: '2026-09-24', slotId: 's-lunch' };
 
     const context = await options.onMutate(move);
     expect(week.cancel).toHaveBeenCalled();
     expect(week.getData).toHaveBeenCalledWith({ date: localToday() });
     expect(data).toMatchObject({
-      entries: [{ id: 'e1', date: '2026-09-24', meal: 'lunch', servings: 4, onList: false }],
+      entries: [{ id: 'e1', date: '2026-09-24', slotId: 's-lunch', servings: 4, onList: false }],
     });
 
     options.onError(new Error('refused'), move, context);
@@ -769,7 +778,7 @@ describe('dragging a meal on a desktop', () => {
     renderPlan();
     expect(soup()).toHaveAttribute('draggable', 'true');
     drag(soup(), screen.getByRole('button', { name: 'Add to Thursday Lunch' }));
-    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', date: '2026-09-24', meal: 'lunch' });
+    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', date: '2026-09-24', slotId: 's-lunch' });
   });
 
   it('adds a meal dropped on a planned slot alongside what is there', () => {
@@ -785,7 +794,7 @@ describe('dragging a meal on a desktop', () => {
     renderPlan();
     drag(soup(), screen.getByRole('group', { name: 'Wednesday Dinner' }));
     expect(updateMutate).toHaveBeenCalledTimes(1);
-    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', date: '2026-09-23', meal: 'dinner' });
+    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', date: '2026-09-23', slotId: 's-dinner' });
   });
 
   it('does nothing when a meal is dropped back on its own slot', () => {
@@ -811,7 +820,7 @@ describe('servings changed after the list was built (#12)', () => {
   it('asks only when the list holds a different serving count', () => {
     mockWeek([
       entry({ id: 'e1', onList: true, servings: 4, listServings: 4 }),
-      entry({ id: 'e2', meal: 'lunch', onList: false, servings: 6, listServings: null }),
+      entry({ id: 'e2', slotId: 's-lunch', onList: false, servings: 6, listServings: null }),
     ]);
     renderPlan();
     expect(screen.queryByRole('button', { name: /update list/i })).not.toBeInTheDocument();

@@ -13,10 +13,6 @@ const DAY_MS = 86_400_000;
 /** Days a week has, and so how many a plan week shows. */
 export const DAYS_PER_WEEK = 7;
 
-/** The meal rows the planner shows (D27's defaults). The enum also has snack and dessert. */
-export const PLAN_MEALS = ['breakfast', 'lunch', 'dinner'] as const;
-export type PlanMeal = (typeof PLAN_MEALS)[number];
-
 function toUtcMs(date: string): number {
   const m = ISO_DATE.exec(date);
   if (!m) throw new RangeError('not a YYYY-MM-DD date');

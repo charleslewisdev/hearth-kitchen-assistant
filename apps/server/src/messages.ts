@@ -100,3 +100,6 @@ export const OLD_WORD_DOCUMENT_MESSAGE =
 
 /** Refusing a second store of one name (D69, `repo/stores.ts`); the Foods page says it first. */
 export const STORE_NAME_TAKEN_MESSAGE = 'You already have a store by that name';
+
+/** Refusing a second meal slot of one name (D67, `repo/slots.ts`); the More page says it first. */
+export const SLOT_NAME_TAKEN_MESSAGE = 'You already have a slot by that name';

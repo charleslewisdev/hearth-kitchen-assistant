@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
-import { createHousehold, liftHouseholdCap } from '../../test/factories';
+import { createHousehold, liftHouseholdCap, slotOf } from '../../test/factories';
 import { shoppingListItemSource } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe, deleteRecipe } from './recipes';
@@ -45,7 +45,12 @@ describe('which recipes need a list line (D63, D77)', () => {
   it('nets out a servings change that took some off', async () => {
     const a = await createHousehold();
     const { soup } = await twoRecipes(a);
-    const entry = await addEntry(a, { date: SUN, meal: 'dinner', recipeId: soup.id, servings: 4 });
+    const entry = await addEntry(a, {
+      date: SUN,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 4,
+    });
     await buildListFromToday(a, SUN);
     let broth = (await getActiveList(a)).items.find((i) => i.name === 'broth')!;
     expect(broth.shares).toEqual([
@@ -73,7 +78,12 @@ describe('which recipes need a list line (D63, D77)', () => {
       servings: 1,
       ingredientLines: ['1 cup flour'],
     });
-    const entry = await addEntry(a, { date: SUN, meal: 'dinner', recipeId: soup.id, servings: 2 });
+    const entry = await addEntry(a, {
+      date: SUN,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 2,
+    });
     await buildListFromToday(a, SUN);
     await addRecipeToList(a, stew.id, 1);
     await updateEntry(a, entry.id, { servings: 1 });
@@ -95,7 +105,12 @@ describe('which recipes need a list line (D63, D77)', () => {
       servings: 2,
       ingredientLines: ['1 [[Dough]]', '1 [[Roux]]'],
     });
-    const entry = await addEntry(a, { date: SUN, meal: 'dinner', recipeId: pie.id, servings: 2 });
+    const entry = await addEntry(a, {
+      date: SUN,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: pie.id,
+      servings: 2,
+    });
     await buildListFromToday(a, SUN);
     await updateEntry(a, entry.id, { servings: 1 });
     await syncListServings(a, entry.id, 'update');

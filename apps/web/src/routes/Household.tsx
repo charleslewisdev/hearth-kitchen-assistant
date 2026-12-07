@@ -5,6 +5,7 @@ import { signOut, useUnsyncedChangeCount } from '../lib/sign-out';
 import { trpc } from '../lib/trpc';
 import { WeekStartSetting } from './WeekStartSetting';
 import { AllergenSettings } from './AllergenSettings';
+import { MealSlotSettings } from './MealSlotSettings';
 import styles from './Household.module.css';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
 
@@ -401,6 +402,7 @@ export function Household() {
       )}
 
       <WeekStartSetting />
+      <MealSlotSettings />
       <AllergenSettings />
 
       {/* No lock-in (D52): every recipe as Markdown, which any Hearth imports again. Every

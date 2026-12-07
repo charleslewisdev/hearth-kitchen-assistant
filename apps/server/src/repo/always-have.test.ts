@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
-import { createHousehold, liftHouseholdCap } from '../../test/factories';
+import { createHousehold, liftHouseholdCap, slotOf } from '../../test/factories';
 import { food } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe } from './recipes';
@@ -55,7 +55,7 @@ describe('always have (D65)', () => {
     const a = await createHousehold();
     const { id } = await soup(a);
     await setAlwaysHave(a, await foodId(a, 'salt'), true);
-    await addEntry(a, { date: SUN, meal: 'dinner', recipeId: id, servings: 2 });
+    await addEntry(a, { date: SUN, slotId: await slotOf(a, 'dinner'), recipeId: id, servings: 2 });
 
     await buildListFromToday(a, SUN);
     const list = await getActiveList(a);
@@ -163,7 +163,7 @@ describe('running low (D65)', () => {
     const salt = await foodId(a, 'salt');
     await setAlwaysHave(a, salt, true);
     await setNeedNext(a, salt, true);
-    await addEntry(a, { date: SUN, meal: 'dinner', recipeId: id, servings: 2 });
+    await addEntry(a, { date: SUN, slotId: await slotOf(a, 'dinner'), recipeId: id, servings: 2 });
 
     expect(await buildListFromToday(a, SUN)).toEqual({ added: 1, runningLow: 1, skipped: 0 });
     const list = await getActiveList(a);
@@ -176,7 +176,7 @@ describe('running low (D65)', () => {
     const { id } = await soup(a);
     const leek = await foodId(a, 'leek');
     await setNeedNext(a, leek, true);
-    await addEntry(a, { date: SUN, meal: 'dinner', recipeId: id, servings: 2 });
+    await addEntry(a, { date: SUN, slotId: await slotOf(a, 'dinner'), recipeId: id, servings: 2 });
 
     const result = await buildListFromToday(a, SUN);
     expect(result).toEqual({ added: 1, runningLow: 0, skipped: 0 });

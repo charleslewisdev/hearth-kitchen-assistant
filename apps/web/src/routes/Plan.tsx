@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Link } from 'react-router-dom';
-import { addDays, formatQuantityRange, PLAN_MEALS, weekDates, type PlanMeal } from '@hearth/shared';
+import { addDays, formatQuantityRange, weekDates } from '@hearth/shared';
 import { trpc } from '../lib/trpc';
 import { AllergenBadges } from './AllergenBadges';
 import type { AllergenHit } from '@hearth/shared';
@@ -34,20 +34,17 @@ type Entry = {
   }>;
   id: string;
   date: string;
-  meal: string;
+  // The household's meal slot (D67).
+  slotId: string;
   servings: number;
   onList: boolean;
   listServings: number | null;
   recipe: { id: string; slug: string; title: string; servings: number };
 };
 
-type Slot = { date: string; meal: PlanMeal };
-
-const MEAL_LABEL: Record<PlanMeal, string> = {
-  breakfast: 'Breakfast',
-  lunch: 'Lunch',
-  dinner: 'Dinner',
-};
+// A household's meal slot as `plan.week` returns it (repo/slots.ts `MealSlot`), and one day's.
+type MealSlot = { id: string; name: string; hidden: boolean; suggestedTypes: string[] };
+type Slot = { date: string; slot: MealSlot };
 
 // Meals drag between slots only where the week is a grid and there is a mouse (D27, D60): the
 // desktop breakpoint of Plan.module.css. A phone keeps its day cards and the Move sheet, which is
@@ -182,6 +179,9 @@ export function Plan() {
 
   const { start } = week.data;
   const entries: Entry[] = week.data.entries;
+  // The household's slots, hidden ones too (D67); a week from an older cache has none, so the day
+  // shows the slots its meals are in.
+  const slots: MealSlot[] = week.data.slots ?? [];
   // Until the count loads, or if it cannot, the week on screen still says whether there is work.
   const pending = toBuild.data?.toAdd ?? entries.filter((e) => !e.onList && e.date >= today).length;
   const elsewhere = (toBuild.data?.dates ?? []).filter((d) => !weekDates(start).includes(d));
@@ -210,9 +210,9 @@ export function Plan() {
   // slot that already has meals adds this one beside them, as planning into it would (a slot
   // holds any number); its own slot is a no-op. Only the date and meal change, so a meal already
   // on the shopping list stays on it (D44).
-  function dropTarget(date: string, meal: PlanMeal): HTMLAttributes<HTMLElement> {
+  function dropTarget(date: string, slotId: string): HTMLAttributes<HTMLElement> {
     if (!canDrag || !dragged) return {};
-    const key = `${date} ${meal}`;
+    const key = `${date} ${slotId}`;
     const accept = (e: DragEvent) => {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
@@ -230,14 +230,14 @@ export function Plan() {
         e.preventDefault();
         setDropOver(null);
         setDragged(null);
-        if (dragged.date !== date || dragged.meal !== meal) {
-          update.mutate({ id: dragged.id, date, meal });
+        if (dragged.date !== date || dragged.slotId !== slotId) {
+          update.mutate({ id: dragged.id, date, slotId });
         }
       },
     };
   }
-  const dropClass = (date: string, meal: PlanMeal) =>
-    dropOver === `${date} ${meal}` ? ` ${styles.dropOver}` : '';
+  const dropClass = (date: string, slotId: string) =>
+    dropOver === `${date} ${slotId}` ? ` ${styles.dropOver}` : '';
 
   return (
     <section className={styles.screen}>
@@ -335,26 +335,26 @@ export function Plan() {
               {formatDay(date, { weekday: 'short', month: 'short', day: 'numeric' })}
               {date === today && <span className={styles.todayMark}>Today</span>}
             </h2>
-            {PLAN_MEALS.map((meal) => {
-              const inSlot = entries.filter((e) => e.date === date && e.meal === meal);
+            {slots.map((slot) => {
+              const inSlot = entries.filter((e) => e.date === date && e.slotId === slot.id);
               // A meal with nothing planned is one small pill in the row below, not a row of its
               // own: an empty week was 21 "+ Add" rows (D49).
               if (inSlot.length === 0) return null;
               return (
                 <div
-                  key={meal}
-                  className={`${styles.slot}${dropClass(date, meal)}`}
+                  key={slot.id}
+                  className={`${styles.slot}${dropClass(date, slot.id)}`}
                   role="group"
-                  aria-label={`${formatDay(date, { weekday: 'long' })} ${MEAL_LABEL[meal]}`}
-                  {...dropTarget(date, meal)}
+                  aria-label={`${formatDay(date, { weekday: 'long' })} ${slot.name}`}
+                  {...dropTarget(date, slot.id)}
                 >
                   <div className={styles.slotHead}>
-                    <h3 className={styles.mealName}>{MEAL_LABEL[meal]}</h3>
+                    <h3 className={styles.mealName}>{slot.name}</h3>
                     <button
                       type="button"
                       className={styles.addButton}
-                      onClick={() => setPicking({ date, meal })}
-                      aria-label={`Add to ${formatDay(date, { weekday: 'long' })} ${MEAL_LABEL[meal]}`}
+                      onClick={() => setPicking({ date, slot })}
+                      aria-label={`Add to ${formatDay(date, { weekday: 'long' })} ${slot.name}`}
                     >
                       + Add
                     </button>
@@ -408,24 +408,30 @@ export function Plan() {
                 </div>
               );
             })}
-            {PLAN_MEALS.some(
-              (meal) => !entries.some((e) => e.date === date && e.meal === meal),
+            {/* A slot the household shows, with nothing planned: one small pill, not a row (D49).
+                A hidden slot gets no pill, but its row shows above while it holds a meal (D67). */}
+            {slots.some(
+              (slot) =>
+                !slot.hidden && !entries.some((e) => e.date === date && e.slotId === slot.id),
             ) && (
               <div className={styles.emptyMeals}>
-                {PLAN_MEALS.filter(
-                  (meal) => !entries.some((e) => e.date === date && e.meal === meal),
-                ).map((meal) => (
-                  <button
-                    key={meal}
-                    type="button"
-                    className={`${styles.mealPill}${dropClass(date, meal)}`}
-                    onClick={() => setPicking({ date, meal })}
-                    {...dropTarget(date, meal)}
-                    aria-label={`Add to ${formatDay(date, { weekday: 'long' })} ${MEAL_LABEL[meal]}`}
-                  >
-                    + {MEAL_LABEL[meal]}
-                  </button>
-                ))}
+                {slots
+                  .filter(
+                    (slot) =>
+                      !slot.hidden && !entries.some((e) => e.date === date && e.slotId === slot.id),
+                  )
+                  .map((slot) => (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      className={`${styles.mealPill}${dropClass(date, slot.id)}`}
+                      onClick={() => setPicking({ date, slot })}
+                      {...dropTarget(date, slot.id)}
+                      aria-label={`Add to ${formatDay(date, { weekday: 'long' })} ${slot.name}`}
+                    >
+                      + {slot.name}
+                    </button>
+                  ))}
               </div>
             )}
           </article>
@@ -447,9 +453,12 @@ export function Plan() {
         <RecipePicker
           slot={{
             date: replacing.date,
-            meal: (PLAN_MEALS as readonly string[]).includes(replacing.meal)
-              ? (replacing.meal as PlanMeal)
-              : 'dinner',
+            slot: slots.find((s) => s.id === replacing.slotId) ?? {
+              id: replacing.slotId,
+              name: '',
+              hidden: false,
+              suggestedTypes: [],
+            },
           }}
           replacing={replacing}
           onClose={() => setReplacing(null)}
@@ -501,9 +510,10 @@ export function Plan() {
         <MoveSheet
           entry={moving}
           days={days}
+          slots={slots}
           onClose={() => setMoving(null)}
-          onMove={(date, meal) => {
-            update.mutate({ id: moving.id, date, meal }, { onSuccess: () => setMoving(null) });
+          onMove={(date, slotId) => {
+            update.mutate({ id: moving.id, date, slotId }, { onSuccess: () => setMoving(null) });
           }}
         />
       )}
@@ -1163,13 +1173,13 @@ function RecipePicker({
 
   const title = replacing
     ? `Instead of ${replacing.recipe.title}`
-    : `Add to ${formatDay(slot.date, { weekday: 'short' })} · ${MEAL_LABEL[slot.meal]}`;
+    : `Add to ${formatDay(slot.date, { weekday: 'short' })} · ${slot.slot.name}`;
 
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!chosen || saving) return;
     if (replacing) replace.mutate({ id: replacing.id, recipeId: chosen.id, servings });
-    else add.mutate({ date: slot.date, meal: slot.meal, recipeId: chosen.id, servings });
+    else add.mutate({ date: slot.date, slotId: slot.slot.id, recipeId: chosen.id, servings });
   }
 
   if (chosen) {
@@ -1217,9 +1227,16 @@ function RecipePicker({
   // offers nothing. The server checks the chosen recipe again on the swap.
   const fresh = free.isSuccess && free.isFetchedAfterMount && !free.isFetching && !free.isError;
   const allowed = new Set(fresh ? free.data.ids : []);
-  const cards = replacing
+  const found = replacing
     ? (recipes.data ?? []).filter((c) => allowed.has(c.id) && c.id !== replacing.recipe.id)
     : (recipes.data ?? []);
+  // The slot's suggested recipe types first (D67): breakfasts under Breakfast. The rest follow,
+  // each group keeping the library's order.
+  const suggested = new Set(slot.slot.suggestedTypes);
+  const fits = (c: (typeof found)[number]) =>
+    (c.mealTypes ?? []).some((t: string) => suggested.has(t));
+  const cards =
+    suggested.size > 0 ? [...found.filter(fits), ...found.filter((c) => !fits(c))] : found;
   if (replacing && !fresh) {
     return (
       <Sheet title={title} onClose={onClose}>
@@ -1300,25 +1317,27 @@ function RecipePicker({
 function MoveSheet({
   entry,
   days,
+  slots,
   onClose,
   onMove,
 }: {
   entry: Entry;
   days: string[];
+  slots: MealSlot[];
   onClose: () => void;
-  onMove: (date: string, meal: PlanMeal) => void;
+  onMove: (date: string, slotId: string) => void;
 }) {
   const [date, setDate] = useState(entry.date);
-  const [meal, setMeal] = useState<PlanMeal>(
-    (PLAN_MEALS as readonly string[]).includes(entry.meal) ? (entry.meal as PlanMeal) : 'dinner',
-  );
+  const [slotId, setSlotId] = useState(entry.slotId);
+  // The shown slots, and the meal's own even when hidden, so it can stay where it is.
+  const choices = slots.filter((s) => !s.hidden || s.id === entry.slotId);
   return (
     <Sheet title={`Move ${entry.recipe.title}`} onClose={onClose}>
       <form
         className={styles.chosen}
         onSubmit={(e) => {
           e.preventDefault();
-          onMove(date, meal);
+          onMove(date, slotId);
         }}
       >
         <label className={styles.servingsField}>
@@ -1333,10 +1352,10 @@ function MoveSheet({
         </label>
         <label className={styles.servingsField}>
           Meal
-          <select value={meal} onChange={(e) => setMeal(e.target.value as PlanMeal)}>
-            {PLAN_MEALS.map((m) => (
-              <option key={m} value={m}>
-                {MEAL_LABEL[m]}
+          <select value={slotId} onChange={(e) => setSlotId(e.target.value)}>
+            {choices.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
               </option>
             ))}
           </select>

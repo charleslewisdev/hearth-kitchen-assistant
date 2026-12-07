@@ -8,6 +8,7 @@ import { planRouter } from './plan';
 import { recipeRouter } from './recipe';
 import { recipeFileRouter } from './recipe-file';
 import { shoppingRouter } from './shopping';
+import { slotRouter } from './slot';
 import { storeRouter } from './store';
 import { tagRouter } from './tag';
 
@@ -21,6 +22,7 @@ export const appRouter = router({
   recipe: recipeRouter,
   recipeFile: recipeFileRouter,
   shoppingList: shoppingRouter,
+  slot: slotRouter,
   store: storeRouter,
   tag: tagRouter,
 });

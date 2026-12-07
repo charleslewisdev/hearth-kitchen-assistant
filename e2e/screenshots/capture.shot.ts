@@ -72,6 +72,8 @@ async function seed(page: Page) {
     if (rating !== null) await trpc(page, 'recipe.setRating', { id: created.id, rating });
   }
 
+  const slots = await trpc<{ id: string; name: string }[]>(page, 'slot.list', undefined, 'query');
+  const dinner = slots.find((s) => s.name === 'Dinner')!.id;
   const start = await trpc<unknown>(page, 'plan.weekStart', undefined, 'query');
   const first = weekStart(typeof start === 'number' ? start : start === 'sunday' ? 0 : 1);
   for (const [offset, title] of PLANNED_DINNERS.entries()) {
@@ -80,7 +82,7 @@ async function seed(page: Page) {
     date.setDate(first.getDate() + offset);
     await trpc(page, 'plan.add', {
       date: isoDay(date),
-      meal: 'dinner',
+      slotId: dinner,
       recipeId: ids.get(title),
       servings: 4,
     });

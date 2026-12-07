@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
-import { createHousehold, liftHouseholdCap } from '../../test/factories';
+import { createHousehold, liftHouseholdCap, slotOf } from '../../test/factories';
 import { mealPlanEntry, planEntrySwap, recipeIngredient } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe, updateRecipe } from './recipes';
@@ -27,7 +27,12 @@ async function gravy(a: string, servings = 2) {
     servings: 2,
     ingredientLines: ['2 tbsp cornstarch', '2 cups stock'],
   });
-  const entry = await addEntry(a, { date: WED, meal: 'dinner', recipeId: recipe.id, servings });
+  const entry = await addEntry(a, {
+    date: WED,
+    slotId: await slotOf(a, 'dinner'),
+    recipeId: recipe.id,
+    servings,
+  });
   const { lines } = await swapLines(a, entry.id);
   return { recipe, entry, line: lines[0]! };
 }
@@ -55,7 +60,12 @@ describe('swap the ingredient (D81)', () => {
       servings: 2,
       ingredientLines: ['4 flour tortillas', '1 lb beans'],
     });
-    const taco = await addEntry(a, { date: WED, meal: 'lunch', recipeId: tacos.id, servings: 2 });
+    const taco = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'lunch'),
+      recipeId: tacos.id,
+      servings: 2,
+    });
     const { lines } = await swapLines(a, entry.id);
     expect(lines).toMatchObject([
       {
@@ -142,7 +152,12 @@ describe('swap the ingredient (D81)', () => {
   it('takes only this meal’s share when another meal needs the original too', async () => {
     const a = await createHousehold();
     const { recipe, entry, line } = await gravy(a);
-    await addEntry(a, { date: WED, meal: 'lunch', recipeId: recipe.id, servings: 2 });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'lunch'),
+      recipeId: recipe.id,
+      servings: 2,
+    });
     await buildListFromToday(a, SUNDAY);
     await setSwap(a, entry.id, line.ingredientId, { substitute: 'arrowroot' });
     const now = await listLines(a);
@@ -206,7 +221,14 @@ describe('swap the ingredient (D81)', () => {
     const otherLine = (
       await swapLines(
         a,
-        (await addEntry(a, { date: WED, meal: 'lunch', recipeId: other.id, servings: 1 })).id,
+        (
+          await addEntry(a, {
+            date: WED,
+            slotId: await slotOf(a, 'lunch'),
+            recipeId: other.id,
+            servings: 1,
+          })
+        ).id,
       )
     ).lines[0]!;
     // A line from another recipe is not this meal's to swap.
@@ -222,7 +244,12 @@ describe('swap the ingredient (D81)', () => {
   it('keeps a shared flag while another meal still needs it', async () => {
     const a = await createHousehold();
     const { recipe, entry, line } = await gravy(a);
-    const other = await addEntry(a, { date: WED, meal: 'lunch', recipeId: recipe.id, servings: 2 });
+    const other = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'lunch'),
+      recipeId: recipe.id,
+      servings: 2,
+    });
     await buildListFromToday(a, SUNDAY);
     await setSwap(a, entry.id, line.ingredientId, { substitute: null });
     await setSwap(a, other.id, line.ingredientId, { substitute: null });
@@ -251,7 +278,12 @@ describe('swap the ingredient (D81)', () => {
       servings: 2,
       ingredientLines: ['flour, for dusting', '1 cup water'],
     });
-    const meal = await addEntry(a, { date: WED, meal: 'dinner', recipeId: bread.id, servings: 2 });
+    const meal = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: bread.id,
+      servings: 2,
+    });
     await buildListFromToday(a, SUNDAY);
     expect((await listLines(a)).map((l) => l.name)).toEqual(['flour']);
     const flour = (await swapLines(a, meal.id)).lines[0]!;
@@ -294,7 +326,7 @@ describe('swap the ingredient (D81)', () => {
     });
     const meal = await addEntry(a, {
       date: WED,
-      meal: 'dinner',
+      slotId: await slotOf(a, 'dinner'),
       recipeId: noodles.id,
       servings: 2,
     });
@@ -339,7 +371,12 @@ describe('swap the ingredient (D81)', () => {
         .set({ foodId: null })
         .where(eq(recipeIngredient.rawText, '2 cups mystery stock')),
     );
-    const meal = await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 2 });
+    const meal = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: soup.id,
+      servings: 2,
+    });
     await buildListFromToday(a, SUNDAY);
     await updateEntry(a, meal.id, { servings: 4 });
     await syncListServings(a, meal.id, 'update');
@@ -358,7 +395,7 @@ describe('swap the ingredient (D81)', () => {
     const later = '2099-01-01';
     const meal = await addEntry(a, {
       date: later,
-      meal: 'dinner',
+      slotId: await slotOf(a, 'dinner'),
       recipeId: recipe.id,
       servings: 2,
     });

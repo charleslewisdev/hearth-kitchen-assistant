@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
-import { createHousehold, liftHouseholdCap } from '../../test/factories';
+import { createHousehold, liftHouseholdCap, slotOf } from '../../test/factories';
 import {
   foodLabelCheck,
   householdAllergen,
@@ -55,7 +55,7 @@ describe('household allergens (D66)', () => {
       [['Corn', 'check']],
     ]);
 
-    await addEntry(a, { date: WED, meal: 'dinner', recipeId: id, servings: 4 });
+    await addEntry(a, { date: WED, slotId: await slotOf(a, 'dinner'), recipeId: id, servings: 4 });
     const [entry] = (await getWeek(a, WED)).entries;
     expect(entry!.allergens.map((h) => h.label).sort()).toEqual(['Corn', 'Shellfish']);
   });
@@ -168,8 +168,13 @@ describe('household allergens (D66)', () => {
         .set({ linkedRecipeId: b.id })
         .where(and(eq(recipeIngredient.recipeId, p.id), eq(recipeIngredient.position, 1))),
     );
-    await addEntry(a, { date: WED, meal: 'lunch', recipeId: p.id, servings: 1 });
-    await addEntry(a, { date: WED, meal: 'dinner', recipeId: b.id, servings: 1 });
+    await addEntry(a, { date: WED, slotId: await slotOf(a, 'lunch'), recipeId: p.id, servings: 1 });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: b.id,
+      servings: 1,
+    });
     const entries = (await getWeek(a, WED)).entries;
     for (const e of entries) expect(e.allergens.map((h) => h.label)).toEqual(['Shellfish']);
     expect(c.id).toBeTruthy();
@@ -228,7 +233,7 @@ describe('household allergens (D66)', () => {
     expect(result.unchecked).toEqual([
       { label: 'Lupin', level: 'avoid', words: [], unchecked: true },
     ]);
-    await addEntry(a, { date: WED, meal: 'dinner', recipeId: id, servings: 1 });
+    await addEntry(a, { date: WED, slotId: await slotOf(a, 'dinner'), recipeId: id, servings: 1 });
     const [entry] = (await getWeek(a, WED)).entries;
     expect(entry!.allergens).toEqual([
       { label: 'Lupin', level: 'avoid', words: [], unchecked: true },
@@ -328,7 +333,12 @@ describe('the cook’s answers to a warning (D66)', () => {
       servings: 4,
       ingredientLines: ['1 lb shrimp', '1 onion'],
     });
-    const entry = await addEntry(a, { date: WED, meal: 'dinner', recipeId: id, servings: 4 });
+    const entry = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: id,
+      servings: 4,
+    });
     return { recipeId: id, entry };
   }
 
@@ -406,10 +416,10 @@ describe('the cook’s answers to a warning (D66)', () => {
     const a = await createHousehold();
     const { entry } = await gumbo(a);
     await setAllergensChecked(a, entry.id, entry.allergenKey);
-    await updateEntry(a, entry.id, { date: WED, meal: 'dinner' });
+    await updateEntry(a, entry.id, { date: WED, slotId: await slotOf(a, 'dinner') });
     expect((await getWeek(a, WED)).entries[0]!.allergensChecked).toBe(true);
-    await updateEntry(a, entry.id, { meal: 'lunch' });
-    await updateEntry(a, entry.id, { meal: 'dinner' });
+    await updateEntry(a, entry.id, { slotId: await slotOf(a, 'lunch') });
+    await updateEntry(a, entry.id, { slotId: await slotOf(a, 'dinner') });
     expect((await getWeek(a, WED)).entries[0]!.allergensChecked).toBe(false);
   });
 
@@ -447,7 +457,12 @@ describe('the cook’s answers to a warning (D66)', () => {
       servings: 2,
       ingredientLines: ['1 cup rice'],
     });
-    const rice = await addEntry(a, { date: WED, meal: 'lunch', recipeId: plain.id, servings: 2 });
+    const rice = await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'lunch'),
+      recipeId: plain.id,
+      servings: 2,
+    });
     expect(rice.allergenKey).toBeNull();
     await expect(setAllergensChecked(a, rice.id, entry.allergenKey)).rejects.toMatchObject({
       code: 'CONFLICT',
@@ -467,7 +482,7 @@ describe('the cook’s answers to a warning (D66)', () => {
     const swapped = await replaceRecipe(a, entry.id, safe.id, 6);
     expect(swapped).toMatchObject({
       date: WED,
-      meal: 'dinner',
+      slotId: await slotOf(a, 'dinner'),
       servings: 6,
       onList: false,
       listServings: null,
@@ -546,7 +561,12 @@ describe('the cook’s answers to a warning (D66)', () => {
         .values({ householdId: a, allergenKey: null, label: 'Smør', level: 'avoid' }),
     );
     expect(await allergenFreeRecipes(a)).toEqual({ ids: [], unchecked: true });
-    await addEntry(a, { date: WED, meal: 'dinner', recipeId: plain.id, servings: 2 });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: plain.id,
+      servings: 2,
+    });
     const [entry] = (await getWeek(a, WED)).entries;
     expect(entry!.allergens).toMatchObject([{ label: 'Smør', unchecked: true }]);
   });
@@ -621,7 +641,12 @@ describe('read the label (D80)', () => {
       (await labelFoods(a, main.id)).foods.find((f) => f.name === 'corn syrup')!.allergens,
     ).toMatchObject([{ label: 'Corn', checked: true }]);
 
-    await addEntry(a, { date: WED, meal: 'dinner', recipeId: main.id, servings: 4 });
+    await addEntry(a, {
+      date: WED,
+      slotId: await slotOf(a, 'dinner'),
+      recipeId: main.id,
+      servings: 4,
+    });
     await buildListFromToday(a, '2026-09-20');
     await addManualItem(a, 'corn syrup');
     const lines = (await getActiveList(a)).items.filter((i) => i.foodId === syrup.foodId);

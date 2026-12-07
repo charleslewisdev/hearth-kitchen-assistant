@@ -21,9 +21,6 @@ import { organization, user } from './auth-schema';
 
 export * from './auth-schema';
 
-// A plan entry's meal slot. Recipes are filed by `recipeType`, a separate and wider list, so a
-// plan slot can never be "sauce".
-export const mealType = pgEnum('meal_type', ['breakfast', 'lunch', 'dinner', 'snack', 'dessert']);
 export const recipeType = pgEnum('recipe_type', RECIPE_TYPES);
 export const scalingMode = pgEnum('scaling_mode', ['linear', 'fixed', 'sublinear', 'manual']);
 
@@ -417,6 +414,30 @@ export const shoppingListItemSource = pgTable(
 );
 
 // One recipe planned for one meal on one day (D44). A slot may hold several entries.
+// A meal slot the household plans by (D67), in its order down a day. Every household starts with
+// Breakfast, Lunch, Snack and Dinner. A slot is hidden, never deleted, so a meal planned in it is
+// never lost; a hidden slot still shows on a day that holds a meal. `suggested_types` are the
+// recipe types its picker offers first.
+export const householdMealSlot = pgTable(
+  'household_meal_slot',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: household(),
+    name: text('name').notNull(),
+    position: integer('position').notNull().default(0),
+    hidden: boolean('hidden').notNull().default(false),
+    suggestedTypes: recipeType('suggested_types').array().notNull().default([]),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    oneEach: uniqueIndex('household_meal_slot_name_idx').on(t.householdId, sql`lower(${t.name})`),
+    nameLength: check(
+      'household_meal_slot_name_length',
+      sql`char_length(${t.name}) between 1 and 30`,
+    ),
+  }),
+);
+
 // `plan_date` is the household's calendar day, with no zone. `added_to_list_at` is set when
 // Build shopping list adds the entry, so a second build adds only what is new. `list_servings` is
 // the serving count the list holds amounts for; while it differs from `servings`, the planner
@@ -427,7 +448,10 @@ export const mealPlanEntry = pgTable(
     id: uuid('id').primaryKey().defaultRandom(),
     householdId: household(),
     planDate: date('plan_date', { mode: 'string' }).notNull(),
-    meal: mealType('meal').notNull(),
+    // The household's own meal slot (D67): Dinner, a packed lunch, a school snack.
+    slotId: uuid('slot_id')
+      .notNull()
+      .references((): AnyPgColumn => householdMealSlot.id, { onDelete: 'restrict' }),
     recipeId: uuid('recipe_id')
       .notNull()
       .references(() => recipe.id, { onDelete: 'cascade' }),
