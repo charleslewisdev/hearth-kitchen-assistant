@@ -50,6 +50,15 @@ export const food = pgTable(
     buyUnit: text('buy_unit'),
     buyUnitSize: numeric('buy_unit_size'),
     buyUnitOf: text('buy_unit_of'),
+    // Where the household usually buys it (D69); the list groups by store. Deleting the store
+    // clears it here. Only ever one of the food's own household's stores (repo/stores.ts).
+    usualStoreId: uuid('usual_store_id').references((): AnyPgColumn => store.id, {
+      onDelete: 'set null',
+    }),
+    // The brand the household prefers, shown on the list; `brand_only` says no other will do
+    // (a brand chosen for allergy safety), so no sale suggests another (D69).
+    preferredBrand: text('preferred_brand'),
+    brandOnly: boolean('brand_only').notNull().default(false),
     createdAt: timestamp('created_at').notNull().defaultNow(),
   },
   (t) => ({
@@ -263,9 +272,28 @@ export const shoppingListItem = pgTable(
     checked: boolean('checked').notNull().default(false),
     source: itemSource('source').notNull(),
     sourceRecipeId: uuid('source_recipe_id').references(() => recipe.id, { onDelete: 'set null' }),
+    // A store picked for this line, over its food's usual one (D69); null follows the food.
+    storeId: uuid('store_id').references((): AnyPgColumn => store.id, { onDelete: 'set null' }),
     position: integer('position').notNull().default(0),
   },
   (t) => ({ byList: index('shopping_list_item_list_idx').on(t.listId, t.position) }),
+);
+
+// A store the household shops at (D69), in the order its trips go: the list groups by store in
+// this order, then by department.
+export const store = pgTable(
+  'store',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    householdId: household(),
+    name: text('name').notNull(),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    oneEach: uniqueIndex('store_name_idx').on(t.householdId, sql`lower(${t.name})`),
+    nameLength: check('store_name_length', sql`char_length(${t.name}) between 1 and 40`),
+  }),
 );
 
 // How a household reacts to an allergen (D66): `avoid` any amount, or `check` larger amounts.

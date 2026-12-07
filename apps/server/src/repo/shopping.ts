@@ -29,6 +29,7 @@ import { withHousehold, type Tx } from './tenant';
 import { findOrCreateFood, toBuyUnit } from './foods';
 import { householdBrandsTx, moveBrandToNote } from './brands';
 import { labelChecksTx } from './allergens';
+import { ownStoreTx, storesTx, type Store } from './stores';
 
 export type ItemSource = 'recipe' | 'manual';
 
@@ -54,6 +55,15 @@ export interface ShoppingItem {
   buyUnit: BuyUnit | null;
   // Which recipes need how much of it, in their own units (D63); empty for a typed line.
   shares: ItemShare[];
+  // The store this line is bought at: its own pick, else its food's usual store; null for any
+  // (D69). `ownStoreId` is the line's own pick alone.
+  storeId: string | null;
+  ownStoreId: string | null;
+  // The food's usual store, which the line follows while it has no pick of its own.
+  foodStoreId: string | null;
+  // The food's preferred brand, and whether only that brand will do.
+  preferredBrand: string | null;
+  brandOnly: boolean;
   // Allergens to read this food's label for, every time it is bought (D80); empty for none.
   // Filled when the list loads (`loadActiveList`); an item a mutation returns carries none, so
   // read the list again rather than trusting it.
@@ -88,6 +98,8 @@ export interface ActiveList {
   // Every food whose label is read for an allergen (D80), so a line added while offline can say
   // "Check label" before the server has seen it.
   labelMarks: LabelMark[];
+  // The household's stores in trip order (D69); the list groups by them, "Any store" last.
+  stores: Store[];
 }
 
 // Patch shape for `updateItem` — only these scalar fields are editable. Quantity
@@ -122,6 +134,11 @@ function toItem(
     position: row.position,
     buyUnit,
     shares: [],
+    storeId: row.storeId,
+    ownStoreId: row.storeId,
+    foodStoreId: null,
+    preferredBrand: null,
+    brandOnly: false,
     labelChecks: [],
     swapNotes: [],
   };
@@ -158,6 +175,9 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       buyUnitSize: food.buyUnitSize,
       buyUnitOf: food.buyUnitOf,
       normalizedName: food.normalizedName,
+      usualStoreId: food.usualStoreId,
+      preferredBrand: food.preferredBrand,
+      brandOnly: food.brandOnly,
     })
     .from(shoppingListItem)
     .leftJoin(food, eq(food.id, shoppingListItem.foodId))
@@ -186,6 +206,10 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     shares: shares.get(r.item.id) ?? [],
     labelChecks: r.item.foodId ? (checks.get(r.item.foodId) ?? []).map((c) => c.label) : [],
     swapNotes: notes(r.item, r.normalizedName, shares.get(r.item.id) ?? []),
+    storeId: r.item.storeId ?? r.usualStoreId ?? null,
+    foodStoreId: r.usualStoreId ?? null,
+    preferredBrand: r.preferredBrand ?? null,
+    brandOnly: r.brandOnly ?? false,
   }));
   const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
   const marked = await tx
@@ -219,6 +243,7 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     items,
     onHand: marked.filter((f) => f.alwaysHave && !waiting.has(f.foodId)).map(plain),
     runningLow: marked.filter((f) => f.needNext).map(plain),
+    stores: await storesTx(tx, householdId),
     labelMarks: labelled.map((f) => ({
       foodId: f.foodId,
       normalizedName: f.normalizedName,
@@ -1221,5 +1246,23 @@ export async function clearChecked(householdId: string): Promise<number> {
       )
       .returning({ id: shoppingListItem.id });
     return deleted.length;
+  });
+}
+
+// Buy this line at a store of the household's, or null to follow its food (D69). Setting a
+// value, so a change replayed from an offline phone lands the same (D59).
+export async function setItemStore(
+  householdId: string,
+  itemId: string,
+  storeId: string | null,
+): Promise<boolean> {
+  return withHousehold(householdId, async (tx) => {
+    if (storeId !== null) await ownStoreTx(tx, householdId, storeId);
+    const updated = await tx
+      .update(shoppingListItem)
+      .set({ storeId })
+      .where(and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.id, itemId)))
+      .returning({ id: shoppingListItem.id });
+    return updated.length > 0;
   });
 }

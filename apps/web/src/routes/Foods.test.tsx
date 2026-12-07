@@ -16,6 +16,8 @@ vi.mock('../lib/trpc', () => ({
       removeUnused: { useMutation: vi.fn() },
       setAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       setBuyUnit: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      setStore: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      setBrand: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       mergeSuggestions: { useQuery: vi.fn(() => ({ data: [] })) },
       dismissMerge: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       brands: { useQuery: vi.fn(() => ({ data: [] })) },
@@ -24,6 +26,12 @@ vi.mock('../lib/trpc', () => ({
     },
     allergen: {
       setLabelCheck: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+    },
+    store: {
+      list: { useQuery: vi.fn(() => ({ data: [] })) },
+      add: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      move: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      remove: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
   },
 }));
@@ -110,6 +118,60 @@ function rowOf(name: string) {
 }
 
 describe('Foods', () => {
+  it('adds stores, orders them, and removes one only after a second tap (D69)', () => {
+    const add = vi.fn();
+    const move = vi.fn();
+    const remove = vi.fn();
+    (trpc.store.list.useQuery as unknown as Mock).mockReturnValue({
+      data: [
+        { id: 's1', name: 'Fresh Market', position: 0 },
+        { id: 's2', name: 'Big Box', position: 1 },
+      ],
+    });
+    (trpc.store.add.useMutation as unknown as Mock).mockReturnValue({ mutate: add });
+    (trpc.store.move.useMutation as unknown as Mock).mockReturnValue({ mutate: move });
+    (trpc.store.remove.useMutation as unknown as Mock).mockReturnValue({ mutate: remove });
+    (trpc.useUtils as unknown as Mock).mockReturnValue({
+      food: { all: { invalidate: vi.fn() } },
+      store: { list: { invalidate: vi.fn() } },
+      shoppingList: { get: { invalidate: vi.fn() } },
+    });
+    render(<Foods />);
+    expect(screen.getByRole('button', { name: 'Move Fresh Market earlier' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Move Big Box earlier' }));
+    expect(move).toHaveBeenCalledWith({ id: 's2', direction: 'up' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Big Box…' }));
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Big Box: its foods go to any store' }),
+    );
+    expect(remove).toHaveBeenCalledWith({ id: 's2' });
+    // A name already used is not sent.
+    fireEvent.change(screen.getByLabelText('Add a store'), { target: { value: 'big box' } });
+    expect(screen.getByRole('button', { name: 'Add store' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Add a store'), { target: { value: 'Corner Shop' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add store' }));
+    expect(add).toHaveBeenCalledWith({ name: 'Corner Shop' }, expect.anything());
+  });
+
+  it('sets a food’s usual store and brand (D69)', () => {
+    const setStore = vi.fn();
+    const setBrand = vi.fn();
+    (trpc.store.list.useQuery as unknown as Mock).mockReturnValue({
+      data: [{ id: 's1', name: 'Fresh Market', position: 0 }],
+    });
+    (trpc.food.setStore.useMutation as unknown as Mock).mockReturnValue({ mutate: setStore });
+    (trpc.food.setBrand.useMutation as unknown as Mock).mockReturnValue({ mutate: setBrand });
+    render(<Foods />);
+    fireEvent.click(within(rowOf('green onions')).getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Usual store'), { target: { value: 's1' } });
+    expect(setStore).toHaveBeenCalledWith({ id: 'f1', storeId: 's1' });
+    fireEvent.change(screen.getByLabelText('Preferred brand'), { target: { value: ' Kerry ' } });
+    fireEvent.click(screen.getByLabelText('Only this brand'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save brand' }));
+    expect(setBrand).toHaveBeenCalledWith({ id: 'f1', brand: 'Kerry', brandOnly: true });
+  });
+
   it('shows a food’s label checks and removes one (D80)', () => {
     const forget = vi.fn();
     (trpc.allergen.setLabelCheck.useMutation as unknown as Mock).mockReturnValue({

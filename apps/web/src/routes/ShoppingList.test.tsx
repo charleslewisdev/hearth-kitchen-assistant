@@ -16,6 +16,7 @@ vi.mock('../lib/trpc', () => ({
       toggleChecked: { useMutation: vi.fn() },
       removeItem: { useMutation: vi.fn() },
       setAmount: { useMutation: vi.fn() },
+      setStore: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       clearChecked: { useMutation: vi.fn() },
       addFood: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       markAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
@@ -120,6 +121,58 @@ describe('ShoppingList', () => {
     renderList();
     expect(screen.getByText('instead of cornstarch')).toBeInTheDocument();
     expect(screen.getByText(/pick a swap for baking powder/)).toBeInTheDocument();
+  });
+
+  it('groups by store in trip order, any store last, and shows the brand (D69)', () => {
+    useGetQuery.mockReturnValue({
+      data: {
+        list: { id: 'l1' },
+        stores: [
+          { id: 's1', name: 'Fresh Market' },
+          { id: 's2', name: 'Big Box' },
+        ],
+        items: [
+          makeItem({ id: 'i1', name: 'paper towels', department: 'Household', storeId: 's2' }),
+          makeItem({
+            id: 'i2',
+            name: 'butter',
+            storeId: 's1',
+            preferredBrand: 'Kerry',
+            brandOnly: true,
+          }),
+          makeItem({ id: 'i3', name: 'rice', department: 'Pantry', storeId: null }),
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderList();
+    const stores = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
+    expect(stores).toEqual(['Fresh Market', 'Big Box', 'Any store']);
+    expect(screen.getByText('Kerry only')).toBeInTheDocument();
+  });
+
+  it('picks a line’s store from its menu (D69)', () => {
+    const setStore = vi.fn();
+    (trpc.shoppingList.setStore.useMutation as unknown as Mock).mockReturnValue({
+      mutate: setStore,
+      isPending: false,
+    });
+    useGetQuery.mockReturnValue({
+      data: {
+        list: { id: 'l1' },
+        stores: [{ id: 's1', name: 'Fresh Market' }],
+        items: [makeItem({ id: 'i1', name: 'milk', foodStoreId: 's1', storeId: 's1' })],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderList();
+    fireEvent.click(screen.getByRole('button', { name: 'More for milk' }));
+    const pick = screen.getByLabelText('Store for milk');
+    expect(within(pick).getByRole('option', { name: 'Usual (Fresh Market)' })).toBeInTheDocument();
+    fireEvent.change(pick, { target: { value: 's1' } });
+    expect(setStore).toHaveBeenCalledWith({ itemId: 'i1', storeId: 's1' });
   });
 
   it('keeps “Check label” on a line once it is ticked', () => {

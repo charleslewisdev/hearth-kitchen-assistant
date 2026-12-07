@@ -12,6 +12,8 @@ import {
   renameFood,
   searchFoods,
   setAlwaysHave,
+  setFoodBrand,
+  setFoodStore,
   setBuyUnit,
   setFoodDepartment,
   starterStaplesOffer,
@@ -59,6 +61,22 @@ export const foodRouter = router({
   setAlwaysHave: protectedProcedure
     .input(z.object({ id: z.string().uuid(), alwaysHave: z.boolean() }))
     .mutation(({ ctx, input }) => setAlwaysHave(ctx.householdId, input.id, input.alwaysHave)),
+  // Where a food is usually bought, or null for any store (D69).
+  setStore: protectedProcedure
+    .input(z.object({ id: z.string().uuid(), storeId: z.string().uuid().nullable() }))
+    .mutation(({ ctx, input }) => setFoodStore(ctx.householdId, input.id, input.storeId)),
+  // The brand preferred, or null; brand only: no other will do (D69).
+  setBrand: protectedProcedure
+    .input(
+      z.object({
+        id: z.string().uuid(),
+        brand: z.string().trim().max(60).nullable(),
+        brandOnly: z.boolean(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      setFoodBrand(ctx.householdId, input.id, input.brand, input.brandOnly),
+    ),
   // How the store sells a food (D77), or null to show recipe units.
   setBuyUnit: protectedProcedure
     .input(

@@ -20,6 +20,7 @@ vi.mock('../lib/trpc', () => ({
       markAlwaysHave: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       setRunningLow: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       setAmount: { useMutation: vi.fn() },
+      setStore: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
   },
 }));

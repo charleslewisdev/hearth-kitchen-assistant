@@ -55,6 +55,12 @@ export const shoppingRouter = router({
     .mutation(({ ctx, input }) =>
       shopping.setChecked(ctx.householdId, input.itemId, input.checked),
     ),
+  // Buy this line at one of the household's stores, or null to follow its food (D69).
+  setStore: protectedProcedure
+    .input(z.object({ itemId: z.string().uuid(), storeId: z.string().uuid().nullable() }))
+    .mutation(({ ctx, input }) =>
+      shopping.setItemStore(ctx.householdId, input.itemId, input.storeId),
+    ),
   removeItem: protectedProcedure
     .input(z.object({ itemId: z.string().uuid() }))
     .mutation(({ ctx, input }) => shopping.removeItem(ctx.householdId, input.itemId)),

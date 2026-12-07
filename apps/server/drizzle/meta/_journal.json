@@ -204,6 +204,13 @@
       "when": 1796650542403,
       "tag": "0028_plan_entry_swap",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796654032325,
+      "tag": "0029_stores",
+      "breakpoints": true
     }
   ]
 }

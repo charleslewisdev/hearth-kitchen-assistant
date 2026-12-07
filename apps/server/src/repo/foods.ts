@@ -20,6 +20,7 @@ import { FOOD_NAME_TAKEN_MESSAGE } from '../messages';
 import { withHousehold } from './tenant';
 import { householdBrandsTx } from './brands';
 import { labelChecksTx } from './allergens';
+import { ownStoreTx } from './stores';
 import type { Tx } from './tenant';
 
 // Find the canonical `food` row for a raw user-entered name within a household,
@@ -113,6 +114,10 @@ export interface FoodRow {
   uses: number;
   /** Allergens its label is read for every time it is bought (D80). */
   labelChecks: Array<{ allergenId: string; label: string }>;
+  /** Where it is usually bought, the brand preferred, and whether only that brand will do (D69). */
+  usualStoreId: string | null;
+  preferredBrand: string | null;
+  brandOnly: boolean;
 }
 
 export async function listFoods(householdId: string): Promise<FoodRow[]> {
@@ -128,6 +133,9 @@ export async function listFoods(householdId: string): Promise<FoodRow[]> {
         buyUnitName: food.buyUnit,
         buyUnitSize: food.buyUnitSize,
         buyUnitOf: food.buyUnitOf,
+        usualStoreId: food.usualStoreId,
+        preferredBrand: food.preferredBrand,
+        brandOnly: food.brandOnly,
         uses: count(recipeIngredient.id),
       })
       .from(food)
@@ -229,6 +237,18 @@ export async function mergeFoods(
     // next build;
     // and a buy unit carries over when the food kept has none of its own (D77).
     const takeBuyUnit = into.buyUnit === null && from.buyUnit !== null;
+    // A store and a brand carry over to a food kept without its own (D69).
+    const takeStore = into.usualStoreId === null && from.usualStoreId !== null;
+    const takeBrand = into.preferredBrand === null && from.preferredBrand !== null;
+    if (takeStore || takeBrand) {
+      await tx
+        .update(food)
+        .set({
+          ...(takeStore ? { usualStoreId: from.usualStoreId } : {}),
+          ...(takeBrand ? { preferredBrand: from.preferredBrand, brandOnly: from.brandOnly } : {}),
+        })
+        .where(and(eq(food.householdId, householdId), eq(food.id, intoId)));
+    }
     if ((from.alwaysHave && !into.alwaysHave) || (from.needNext && !into.needNext) || takeBuyUnit) {
       await tx
         .update(food)
@@ -509,5 +529,50 @@ export async function dismissMergeSuggestion(
       .insert(foodMergeDismissal)
       .values({ householdId, fromFoodId: fromId, intoFoodId: intoId })
       .onConflictDoNothing();
+  });
+}
+
+// Where the household usually buys a food, or null for any store (D69).
+export async function setFoodStore(
+  householdId: string,
+  id: string,
+  storeId: string | null,
+): Promise<void> {
+  await withHousehold(householdId, async (tx) => {
+    await ownFood(tx, householdId, id);
+    if (storeId !== null) await ownStoreTx(tx, householdId, storeId);
+    await tx
+      .update(food)
+      .set({ usualStoreId: storeId })
+      .where(and(eq(food.householdId, householdId), eq(food.id, id)));
+  });
+}
+
+// The brand the household prefers, or null for none; `brandOnly` only holds with a brand (D69).
+export async function setFoodBrand(
+  householdId: string,
+  id: string,
+  brand: string | null,
+  brandOnly: boolean,
+): Promise<void> {
+  const value =
+    brand === null
+      ? null
+      : brand
+          .split(' ')
+          .filter((w) => w !== '')
+          .join(' ') || null;
+  if (value !== null && value.length > 60) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: 'Name the brand in 60 characters or fewer',
+    });
+  }
+  await withHousehold(householdId, async (tx) => {
+    await ownFood(tx, householdId, id);
+    await tx
+      .update(food)
+      .set({ preferredBrand: value, brandOnly: value !== null && brandOnly })
+      .where(and(eq(food.householdId, householdId), eq(food.id, id)));
   });
 }
