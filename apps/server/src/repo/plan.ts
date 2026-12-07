@@ -446,6 +446,8 @@ export async function applyListDiffTx(
   householdId: string,
   before: Candidate[],
   after: Candidate[],
+  // Only a swap moves whole lines; a servings change leaves lines it cannot sum alone (D61).
+  { wholeLines }: { wholeLines: boolean },
 ): Promise<void> {
   const was = totals(before);
   const now = totals(after);
@@ -464,6 +466,10 @@ export async function applyListDiffTx(
         recipeId: candidate.sourceRecipeId,
       });
     }
+  }
+  if (!wholeLines) {
+    await addCandidatesTx(tx, householdId, adds);
+    return;
   }
   // Whole lines: what left and what arrived, each counted, so two alike stay two.
   const whole = (c: Candidate) => c.foodId === null || c.quantity === null;
@@ -536,7 +542,7 @@ export async function syncListServings(
       const meal = { id, recipeId: entry.recipeId };
       const before = await entryListCandidates(tx, householdId, meal, entry.listServings);
       const after = await entryListCandidates(tx, householdId, meal, entry.servings);
-      await applyListDiffTx(tx, householdId, before ?? [], after ?? []);
+      await applyListDiffTx(tx, householdId, before ?? [], after ?? [], { wholeLines: false });
     }
 
     await tx

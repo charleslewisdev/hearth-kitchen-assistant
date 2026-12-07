@@ -2,11 +2,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { resetDb } from '../../test/db';
 import { createHousehold, liftHouseholdCap } from '../../test/factories';
-import { planEntrySwap } from '../db/schema';
+import { mealPlanEntry, planEntrySwap, recipeIngredient } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe, updateRecipe } from './recipes';
 import { addAllergen, listAllergens, removeAllergen } from './allergens';
-import { getActiveList } from './shopping';
+import { addManualItem, getActiveList, updateItem } from './shopping';
 import {
   addEntry,
   buildListFromToday,
@@ -226,7 +226,7 @@ describe('swap the ingredient (D81)', () => {
     await buildListFromToday(a, SUNDAY);
     await setSwap(a, entry.id, line.ingredientId, { substitute: null });
     await setSwap(a, other.id, line.ingredientId, { substitute: null });
-    // One meal picks; the other's share stays, still flagged.
+    // One meal picks; the other's share stays, still flagged, and not called swapped.
     await setSwap(a, entry.id, line.ingredientId, { substitute: 'arrowroot' });
     const now = await listLines(a);
     expect(now).toContainEqual({
@@ -308,6 +308,70 @@ describe('swap the ingredient (D81)', () => {
     expect((await listLines(a)).find((l) => l.name === 'peanut butter')!.notes).toEqual([
       'pick a swap for peanut butter',
     ]);
+  });
+
+  it('flags an original the list could not take off, and never a line typed by hand', async () => {
+    const a = await createHousehold();
+    const { entry, line } = await gravy(a);
+    await buildListFromToday(a, SUNDAY);
+    await addManualItem(a, 'cornstarch');
+    // The cook changed the built line to a box, so 2 tbsp can't be taken from it.
+    const built = (await getActiveList(a)).items.find(
+      (i) => i.name === 'cornstarch' && i.source === 'recipe',
+    )!;
+    await updateItem(a, built.id, { quantity: 1, unit: 'box' });
+    await setSwap(a, entry.id, line.ingredientId, { substitute: 'arrowroot' });
+    const items = (await getActiveList(a)).items;
+    expect(items.find((i) => i.id === built.id)!.swapNotes).toEqual(['swapped for arrowroot']);
+    expect(items.find((i) => i.source === 'manual')!.swapNotes).toEqual([]);
+  });
+
+  it('leaves a line with no food alone when the servings change', async () => {
+    const a = await createHousehold();
+    const soup = await createRecipe(a, {
+      title: 'Soup',
+      servings: 2,
+      ingredientLines: ['2 cups mystery stock', '1 onion'],
+    });
+    await withHousehold(a, (tx) =>
+      tx
+        .update(recipeIngredient)
+        .set({ foodId: null })
+        .where(eq(recipeIngredient.rawText, '2 cups mystery stock')),
+    );
+    const meal = await addEntry(a, { date: WED, meal: 'dinner', recipeId: soup.id, servings: 2 });
+    await buildListFromToday(a, SUNDAY);
+    await updateEntry(a, meal.id, { servings: 4 });
+    await syncListServings(a, meal.id, 'update');
+    const stock = (await listLines(a)).filter((l) => l.name === '2 cups mystery stock');
+    expect(stock).toHaveLength(1);
+  });
+
+  it('keeps a far-off meal’s flag after two weeks, while its day has not come', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { key: 'corn', level: 'avoid' });
+    const recipe = await createRecipe(a, {
+      title: 'Gravy',
+      servings: 2,
+      ingredientLines: ['2 tbsp cornstarch'],
+    });
+    const later = '2099-01-01';
+    const meal = await addEntry(a, {
+      date: later,
+      meal: 'dinner',
+      recipeId: recipe.id,
+      servings: 2,
+    });
+    await buildListFromToday(a, SUNDAY);
+    const line = (await swapLines(a, meal.id)).lines[0]!;
+    await setSwap(a, meal.id, line.ingredientId, { substitute: null });
+    await withHousehold(a, (tx) =>
+      tx
+        .update(mealPlanEntry)
+        .set({ addedToListAt: new Date(Date.now() - 30 * 86_400_000) })
+        .where(eq(mealPlanEntry.id, meal.id)),
+    );
+    expect((await listLines(a))[0]!.notes).toEqual(['pick a swap for cornstarch']);
   });
 
   it('never puts water on the list as a substitute', async () => {

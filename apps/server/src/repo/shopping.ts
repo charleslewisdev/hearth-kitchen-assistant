@@ -185,7 +185,7 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     ...toItem(r.item, toBuyUnit(r.buyUnit, r.buyUnitSize, r.buyUnitOf)),
     shares: shares.get(r.item.id) ?? [],
     labelChecks: r.item.foodId ? (checks.get(r.item.foodId) ?? []).map((c) => c.label) : [],
-    swapNotes: notes(r.item, r.normalizedName),
+    swapNotes: notes(r.item, r.normalizedName, shares.get(r.item.id) ?? []),
   }));
   const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
   const marked = await tx
@@ -227,26 +227,49 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
   };
 }
 
-/** How long after Build puts a meal on the list its swaps still speak for the list (D81). */
+/** How long after Build puts a meal on the list its swaps still speak for it (D81). */
 const SWAP_NOTE_DAYS = 14;
 
 /**
- * The swaps of planned meals on the list (built within the last two weeks), as a
- * function from a list line to what they say about it (D81):
- * - a substitute's line (its food's name is the substitute's) says "instead of cornstarch";
- * - an original's line (its food, or for a line with no food, its text) says "pick a swap for
- *   cornstarch" while none is picked, or "swapped for arrowroot" when the original has no food
- *   and so stayed on the list.
+ * The swaps of planned meals on the list, as a function from a list line to what they say about
+ * it (D81). A meal counts once built, while its day has not passed or within two weeks of the
+ * build. A swap speaks only to lines that still hold a share from its recipe (D63), so a line
+ * typed by hand never carries it, and an original the list could not take off says so:
+ * - the substitute's line (the substitute's food) says "instead of cornstarch";
+ * - an original's line (its food, or its text when it has none) says "pick a swap for
+ *   cornstarch" while none is picked, or "swapped for arrowroot" when some of it is still there.
  * Read at load, so a merge, an edit or two meals sharing a line can never lose or strand a note.
  */
 async function swapNotesTx(
   tx: Tx,
   householdId: string,
-): Promise<(item: { foodId: string | null; name: string }, normalized: string | null) => string[]> {
+): Promise<
+  (
+    item: { foodId: string | null; name: string },
+    normalized: string | null,
+    shares: readonly ItemShare[],
+  ) => string[]
+> {
+  const window = and(
+    eq(mealPlanEntry.householdId, householdId),
+    isNotNull(mealPlanEntry.addedToListAt),
+    or(
+      sql`${mealPlanEntry.planDate} >= current_date - 1`,
+      sql`${mealPlanEntry.addedToListAt} >= now() - make_interval(days => ${SWAP_NOTE_DAYS}::int)`,
+    ),
+  );
+  // Meals on the list, by recipe: a share another meal of the recipe still needs is not left over.
+  const onList = await tx
+    .select({ id: mealPlanEntry.id, recipeId: mealPlanEntry.recipeId })
+    .from(mealPlanEntry)
+    .where(window);
   const rows = await tx
     .select({
+      entryId: planEntrySwap.entryId,
+      ingredientId: planEntrySwap.ingredientId,
       substitute: planEntrySwap.substitute,
       rawText: recipeIngredient.rawText,
+      recipeId: recipeIngredient.recipeId,
       foodId: recipeIngredient.foodId,
       foodName: food.name,
     })
@@ -254,15 +277,21 @@ async function swapNotesTx(
     .innerJoin(mealPlanEntry, eq(mealPlanEntry.id, planEntrySwap.entryId))
     .innerJoin(recipeIngredient, eq(recipeIngredient.id, planEntrySwap.ingredientId))
     .leftJoin(food, eq(food.id, recipeIngredient.foodId))
-    .where(
-      and(
-        eq(planEntrySwap.householdId, householdId),
-        sql`${mealPlanEntry.addedToListAt} >= now() - make_interval(days => ${SWAP_NOTE_DAYS}::int)`,
-      ),
-    );
+    .where(and(eq(planEntrySwap.householdId, householdId), window));
+  const substituted = new Set(
+    rows.filter((r) => r.substitute !== null).map((r) => `${r.entryId}|${r.ingredientId}`),
+  );
   const swaps = rows.map((r) => ({
+    // Another meal of this recipe on the list uses the original as written.
+    othersNeedIt: onList.some(
+      (e) =>
+        e.recipeId === r.recipeId &&
+        e.id !== r.entryId &&
+        !substituted.has(`${e.id}|${r.ingredientId}`),
+    ),
     original: r.foodName ?? r.rawText,
     rawText: r.rawText,
+    recipeId: r.recipeId,
     foodId: r.foodId,
     substitute: r.substitute,
     substituteName:
@@ -270,15 +299,16 @@ async function swapNotesTx(
         ? null
         : normalizeFoodName(parseIngredientLine(r.substitute).foodName || r.substitute),
   }));
-  return (item, normalized) => {
+  return (item, normalized, shares) => {
     const out: string[] = [];
     const add = (note: string) => {
       if (!out.includes(note)) out.push(note);
     };
     for (const s of swaps) {
+      if (!shares.some((share) => share.recipeId === s.recipeId)) continue;
       const isOriginal = s.foodId !== null ? item.foodId === s.foodId : item.name === s.rawText;
       if (isOriginal && s.substitute === null) add(`pick a swap for ${s.original}`);
-      else if (isOriginal && s.foodId === null) add(`swapped for ${s.substitute}`);
+      else if (isOriginal && !s.othersNeedIt) add(`swapped for ${s.substitute}`);
       if (s.substituteName !== null && normalized !== null && normalized === s.substituteName) {
         add(`instead of ${s.original}`);
       }

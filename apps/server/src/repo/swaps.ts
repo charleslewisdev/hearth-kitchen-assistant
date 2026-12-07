@@ -162,7 +162,7 @@ export async function setSwap(
       const servings = entry.listServings ?? entry.servings;
       const before = await entryListCandidates(tx, householdId, entry, servings);
       const after = await entryListCandidates(tx, householdId, entry, servings, next);
-      await applyListDiffTx(tx, householdId, before ?? [], after ?? []);
+      await applyListDiffTx(tx, householdId, before ?? [], after ?? [], { wholeLines: true });
     }
 
     if ('clear' in change) {
