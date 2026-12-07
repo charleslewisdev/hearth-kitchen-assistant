@@ -48,8 +48,8 @@ export const allergenRouter = router({
   forRecipe: protectedProcedure
     .input(z.object({ recipeId: z.string().uuid() }))
     .query(({ ctx, input }) => allergens.recipeAllergens(ctx.householdId, input.recipeId)),
-  // Recipes that warn of any allergen, or could not be checked: "Pick another recipe" hides them.
-  recipesWithAllergens: protectedProcedure.query(({ ctx }) =>
-    allergens.recipesWithAllergens(ctx.householdId),
+  // Recipes with no allergen at either level: all "Pick another recipe" offers.
+  allergenFreeRecipes: protectedProcedure.query(({ ctx }) =>
+    allergens.allergenFreeRecipes(ctx.householdId),
   ),
 });

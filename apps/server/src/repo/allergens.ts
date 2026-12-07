@@ -13,6 +13,7 @@ import {
 } from '@hearth/shared';
 import {
   food,
+  mealPlanEntry,
   householdAllergen,
   householdAllergenWord,
   recipe,
@@ -31,6 +32,20 @@ export interface HouseholdAllergen {
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────
+
+// Any change to what the household watches for opens every folded warning again (D79): a cook
+// who removed an allergen and added it back has not read the warning since.
+async function reopenWarningsTx(tx: Tx, householdId: string): Promise<void> {
+  await tx
+    .update(mealPlanEntry)
+    .set({ allergensCheckedKey: null })
+    .where(
+      and(
+        eq(mealPlanEntry.householdId, householdId),
+        sql`${mealPlanEntry.allergensCheckedKey} is not null`,
+      ),
+    );
+}
 
 export async function listAllergens(householdId: string): Promise<HouseholdAllergen[]> {
   return withHousehold(householdId, (tx) => allergensTx(tx, householdId));
@@ -87,8 +102,9 @@ export async function addAllergen(
   // Adding one already watched never weakens it: "avoid" wins over "check", and the household's
   // own row of the same name takes Hearth's words. One statement, so two adds at once cannot
   // leave the weaker level behind.
-  await withHousehold(householdId, (tx) =>
-    tx.execute(sql`
+  await withHousehold(householdId, async (tx) => {
+    await reopenWarningsTx(tx, householdId);
+    await tx.execute(sql`
       insert into household_allergen (household_id, allergen_key, label, level)
       values (${householdId}, ${key}, ${label}, ${input.level})
       on conflict (household_id, lower(label)) do update set
@@ -97,8 +113,8 @@ export async function addAllergen(
           when household_allergen.level = 'avoid' or excluded.level = 'avoid' then 'avoid'::allergen_level
           else 'check'::allergen_level
         end
-    `),
-  );
+    `);
+  });
 }
 
 async function ownAllergen(tx: Tx, householdId: string, id: string) {
@@ -116,6 +132,7 @@ export async function setAllergenLevel(
 ): Promise<void> {
   await withHousehold(householdId, async (tx) => {
     await ownAllergen(tx, householdId, id);
+    await reopenWarningsTx(tx, householdId);
     await tx
       .update(householdAllergen)
       .set({ level })
@@ -129,6 +146,7 @@ export async function removeAllergen(householdId: string, id: string): Promise<b
       .delete(householdAllergen)
       .where(and(eq(householdAllergen.householdId, householdId), eq(householdAllergen.id, id)))
       .returning({ id: householdAllergen.id });
+    if (deleted.length > 0) await reopenWarningsTx(tx, householdId);
     return deleted.length > 0;
   });
 }
@@ -149,6 +167,7 @@ export async function addAllergenWord(
     .join(' ');
   await withHousehold(householdId, async (tx) => {
     await ownAllergen(tx, householdId, allergenId);
+    await reopenWarningsTx(tx, householdId);
     await tx
       .insert(householdAllergenWord)
       .values({ householdId, allergenId, word: clean, level })
@@ -175,6 +194,7 @@ export async function setAllergenWordLevel(
         and(eq(householdAllergenWord.householdId, householdId), eq(householdAllergenWord.id, id)),
       )
       .returning({ id: householdAllergenWord.id });
+    if (updated.length > 0) await reopenWarningsTx(tx, householdId);
     return updated.length > 0;
   });
 }
@@ -187,6 +207,7 @@ export async function removeAllergenWord(householdId: string, id: string): Promi
         and(eq(householdAllergenWord.householdId, householdId), eq(householdAllergenWord.id, id)),
       )
       .returning({ id: householdAllergenWord.id });
+    if (deleted.length > 0) await reopenWarningsTx(tx, householdId);
     return deleted.length > 0;
   });
 }
@@ -353,7 +374,14 @@ function splitCheckable(allergens: readonly AllergenToFind[]): {
   const checkable: AllergenToFind[] = [];
   const unchecked: AllergenHit[] = [];
   for (const a of allergens) {
-    if (a.key !== null && !isAllergenKey(a.key)) {
+    // A key Hearth no longer knows, or the household's own allergen with nothing it could match
+    // (a name no word can be made of, and no words of its own): either would read as "none".
+    const unknown = a.key !== null && !isAllergenKey(a.key);
+    const wordless =
+      a.key === null &&
+      a.words.length === 0 &&
+      Object.values(a.wordLevels ?? {}).every((level) => level === 'ignore');
+    if (unknown || wordless) {
       unchecked.push({ label: a.label, level: a.level, words: [], unchecked: true });
     } else checkable.push(a);
   }
@@ -422,24 +450,26 @@ export async function recipesAllergensTx(
 }
 
 /**
- * The household's recipes that warn of any allergen at either level, or could not be checked:
- * what "Pick another recipe" leaves out (D66). Every line is read in one query. With no
- * allergens watched, none warn.
+ * The household's recipes with no allergen at either level: all that "Pick another recipe"
+ * offers (D66). An allowlist, so a recipe this answer has not seen is never offered as safe.
+ * Every line is read in one query. `unchecked` says an allergen could not be looked for, which
+ * leaves no recipe to offer, so the picker can say why.
  */
-export async function recipesWithAllergens(householdId: string): Promise<string[]> {
+export async function allergenFreeRecipes(
+  householdId: string,
+): Promise<{ ids: string[]; unchecked: boolean }> {
   return withHousehold(householdId, async (tx) => {
-    const allergens = await householdAllergensTx(tx, householdId);
-    if (allergens.length === 0) return [];
-    const { checkable, unchecked } = splitCheckable(allergens);
     const ids = (
       await tx.select({ id: recipe.id }).from(recipe).where(eq(recipe.householdId, householdId))
     ).map((r) => r.id);
-    // An allergen Hearth cannot check leaves no recipe it can call free of it.
-    if (unchecked.length > 0) return ids;
+    const allergens = await householdAllergensTx(tx, householdId);
+    if (allergens.length === 0) return { ids, unchecked: false };
+    const { checkable, unchecked } = splitCheckable(allergens);
+    if (unchecked.length > 0) return { ids: [], unchecked: true };
     const reader = new AllergenReader(tx, householdId, checkable);
     await reader.prefetchAll();
-    const out: string[] = [];
-    for (const id of ids) if ((await reader.recipeHits(id)).length > 0) out.push(id);
-    return out;
+    const free: string[] = [];
+    for (const id of ids) if ((await reader.recipeHits(id)).length === 0) free.push(id);
+    return { ids: free, unchecked: false };
   });
 }

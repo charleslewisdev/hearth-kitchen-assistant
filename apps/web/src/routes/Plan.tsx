@@ -69,8 +69,9 @@ export function Plan() {
   const [replacing, setReplacing] = useState<Entry | null>(null);
   // A line about what the last replacement left on the list.
   const [notice, setNotice] = useState<string | null>(null);
-  // The meal whose "I've checked" was refused because its warning changed meanwhile.
-  const [stale, setStale] = useState<string | null>(null);
+  // The meal whose "I've checked" (or its undo) failed, and why: its warning changed meanwhile, or
+  // the answer could not be saved.
+  const [checkFailed, setCheckFailed] = useState<{ id: string; stale: boolean } | null>(null);
   const [moving, setMoving] = useState<Entry | null>(null);
   // A planned meal being logged as cooked, and the last one that was, for the status line.
   const [logging, setLogging] = useState<Entry | null>(null);
@@ -120,10 +121,8 @@ export function Plan() {
   const [dropOver, setDropOver] = useState<string | null>(null);
   const remove = trpc.plan.remove.useMutation({ onSuccess: invalidate });
   const setChecked = trpc.plan.setAllergensChecked.useMutation({
-    onMutate: ({ id }) => setStale((s) => (s === id ? null : s)),
-    onError: (err, { id }) => {
-      if (err.data?.code === 'CONFLICT') setStale(id);
-    },
+    onMutate: ({ id }) => setCheckFailed((f) => (f?.id === id ? null : f)),
+    onError: (err, { id }) => setCheckFailed({ id, stale: err.data?.code === 'CONFLICT' }),
     onSettled: invalidate,
   });
   const syncList = trpc.plan.syncListServings.useMutation({
@@ -182,6 +181,7 @@ export function Plan() {
 
   function startBuild() {
     setBuilt(null);
+    setNotice(null);
     // Asked once per household, and only when it has any of the starter foods to mark. Build waits
     // for the question to load; if it could not, the build goes ahead and the offer waits.
     if (starter.data && !starter.data.offered && starter.data.foods.length > 0) setOffering(true);
@@ -192,6 +192,7 @@ export function Plan() {
   function go(date: string) {
     setAnchor(date);
     setBuilt(null);
+    setNotice(null);
   }
 
   // A slot accepts a dragged meal: a planned meal's row, or an empty meal's pill. Dropping on a
@@ -373,7 +374,7 @@ export function Plan() {
                         onRemove={() => remove.mutate({ id: entry.id })}
                         onChecked={(key) => setChecked.mutate({ id: entry.id, key })}
                         checking={setChecked.isPending}
-                        checkStale={stale === entry.id}
+                        checkFailed={checkFailed?.id === entry.id ? checkFailed : null}
                         onPickAnother={() => {
                           setNotice(null);
                           setReplacing(entry);
@@ -383,6 +384,7 @@ export function Plan() {
                           ? {
                               onCooked: () => {
                                 setLogged(null);
+                                setNotice(null);
                                 setLogging(entry);
                               },
                             }
@@ -500,7 +502,7 @@ function EntryRow({
   syncing,
   onChecked,
   checking,
-  checkStale,
+  checkFailed,
   onPickAnother,
 }: {
   entry: Entry;
@@ -514,7 +516,7 @@ function EntryRow({
   syncing: boolean;
   onChecked: (key: string | null) => void;
   checking: boolean;
-  checkStale: boolean;
+  checkFailed: { stale: boolean } | null;
   onPickAnother: () => void;
 }) {
   const title = entry.recipe.title;
@@ -561,7 +563,7 @@ function EntryRow({
           entry={entry}
           onChecked={onChecked}
           checking={checking}
-          stale={checkStale}
+          failed={checkFailed}
           onPickAnother={onPickAnother}
         />
       )}
@@ -645,19 +647,21 @@ function EntryAllergens({
   entry,
   onChecked,
   checking,
-  stale,
+  failed,
   onPickAnother,
 }: {
   entry: Entry;
   onChecked: (key: string | null) => void;
   checking: boolean;
-  stale: boolean;
+  failed: { stale: boolean } | null;
   onPickAnother: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const hits = entry.allergens ?? [];
   const title = entry.recipe.title;
   const names = hits.map((h) => h.label.toLowerCase()).join(', ');
+  // Said as the cook's answer, not Hearth's: for an allergen Hearth could not look for, the cook
+  // checking it is the only check there was.
   if (entry.allergensChecked && !open) {
     return (
       <div className={styles.entryAllergens}>
@@ -666,9 +670,9 @@ function EntryAllergens({
           className={styles.checkedLine}
           onClick={() => setOpen(true)}
           aria-expanded={false}
-          aria-label={`Checked for ${names} in ${title}. Show the warning`}
+          aria-label={`You checked ${title} for ${names}. Show the warning`}
         >
-          <span aria-hidden="true">✓ </span>Checked for {names}
+          <span aria-hidden="true">✓ </span>You checked this for {names}
         </button>
       </div>
     );
@@ -691,10 +695,7 @@ function EntryAllergens({
               type="button"
               className={styles.textButton}
               disabled={checking}
-              onClick={() => {
-                setOpen(false);
-                onChecked(null);
-              }}
+              onClick={() => onChecked(null)}
               aria-label={`Not checked yet: ${title}`}
             >
               Not checked yet
@@ -707,7 +708,10 @@ function EntryAllergens({
               type="button"
               className={styles.textButton}
               disabled={checking}
-              onClick={() => onChecked(entry.allergenKey!)}
+              onClick={() => {
+                setOpen(false);
+                onChecked(entry.allergenKey!);
+              }}
               aria-label={`I’ve checked ${title}`}
             >
               I’ve checked
@@ -723,9 +727,11 @@ function EntryAllergens({
           Pick another recipe
         </button>
       </div>
-      {stale && (
+      {failed && (
         <p className={styles.error} role="alert">
-          The warning changed while it was open. Read it again.
+          {failed.stale
+            ? 'The warning changed while it was open. Read it again.'
+            : 'Couldn’t save that. Please try again.'}
         </p>
       )}
     </div>
@@ -777,11 +783,17 @@ function RecipePicker({
   const recipes = trpc.recipe.list.useQuery(text.trim() ? { text: text.trim() } : undefined, {
     placeholderData: (previous) => previous,
   });
-  const flagged = trpc.allergen.recipesWithAllergens.useQuery(undefined, {
+  // Asked afresh each time the picker opens, and never kept: an answer from before a recipe or an
+  // allergen changed must not pass for this one (D79).
+  const free = trpc.allergen.allergenFreeRecipes.useQuery(undefined, {
     enabled: replacing !== undefined,
+    gcTime: 0,
+    refetchOnMount: 'always',
   });
   const add = trpc.plan.add.useMutation({ onSuccess: () => onAdded(chosen?.title ?? '') });
-  const replace = trpc.plan.update.useMutation({ onSuccess: () => onAdded(chosen?.title ?? '') });
+  const replace = trpc.plan.replaceRecipe.useMutation({
+    onSuccess: () => onAdded(chosen?.title ?? ''),
+  });
   const saving = add.isPending || replace.isPending;
 
   const title = replacing
@@ -818,9 +830,16 @@ function RecipePicker({
               {replacing ? 'Use this instead' : 'Add to plan'}
             </button>
           </div>
-          {(add.isError || replace.isError) && (
+          {add.isError && (
             <p className={styles.error} role="alert">
               Couldn’t add that. Please try again.
+            </p>
+          )}
+          {replace.isError && (
+            <p className={styles.error} role="alert">
+              {replace.error?.data?.code === 'CONFLICT'
+                ? `${chosen.title} has one of your allergens now. Pick another.`
+                : 'Couldn’t swap that. Please try again.'}
             </p>
           )}
         </form>
@@ -828,26 +847,41 @@ function RecipePicker({
     );
   }
 
-  // While replacing, a recipe is offered only once the server has said it has no allergens: a
-  // failed or pending check shows nothing rather than an unfiltered list.
-  const hidden = new Set(flagged.data ?? []);
+  // While replacing, a recipe is offered only when the server has just named it free of every
+  // allergen (an allowlist): a check that failed, is still running or is left over from before
+  // offers nothing. The server checks the chosen recipe again on the swap.
+  const fresh = free.isSuccess && free.isFetchedAfterMount && !free.isFetching && !free.isError;
+  const allowed = new Set(fresh ? free.data.ids : []);
   const cards = replacing
-    ? flagged.data
-      ? (recipes.data ?? []).filter((c) => !hidden.has(c.id) && c.id !== replacing.recipe.id)
-      : []
+    ? (recipes.data ?? []).filter((c) => allowed.has(c.id) && c.id !== replacing.recipe.id)
     : (recipes.data ?? []);
-  if (replacing && !flagged.data) {
+  if (replacing && !fresh) {
     return (
       <Sheet title={title} onClose={onClose}>
-        {flagged.isError ? (
-          <p className={styles.error} role="alert">
-            Couldn’t check your recipes for allergies. Please try again.
-          </p>
+        {free.isError ? (
+          <>
+            <p className={styles.error} role="alert">
+              Couldn’t check your recipes for allergies.
+            </p>
+            <button type="button" className={styles.textButton} onClick={() => void free.refetch()}>
+              Try again
+            </button>
+          </>
         ) : (
           <p className={styles.status} role="status">
             Checking your recipes for allergies…
           </p>
         )}
+      </Sheet>
+    );
+  }
+  if (replacing && free.data?.unchecked) {
+    return (
+      <Sheet title={title} onClose={onClose}>
+        <p className={styles.error} role="alert">
+          Hearth can’t check for one of your allergies, so it can’t offer a recipe free of them.
+          Check your allergies on the More page.
+        </p>
       </Sheet>
     );
   }
@@ -869,7 +903,7 @@ function RecipePicker({
           {replacing
             ? text.trim()
               ? 'No recipe without your allergens matches.'
-              : 'Every recipe has one of your allergens.'
+              : 'No other recipe is free of your allergens.'
             : text.trim()
               ? 'No recipes match.'
               : 'No recipes yet. Add or import one first.'}

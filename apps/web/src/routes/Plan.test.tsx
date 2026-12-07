@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
-import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Plan, builtMessage, localToday } from './Plan';
 import { trpc } from '../lib/trpc';
@@ -16,8 +16,9 @@ vi.mock('../lib/trpc', () => ({
       buildList: { useMutation: vi.fn() },
       syncListServings: { useMutation: vi.fn() },
       setAllergensChecked: { useMutation: vi.fn() },
+      replaceRecipe: { useMutation: vi.fn() },
     },
-    allergen: { recipesWithAllergens: { useQuery: vi.fn() } },
+    allergen: { allergenFreeRecipes: { useQuery: vi.fn() } },
     recipe: { list: { useQuery: vi.fn() } },
     shoppingList: { get: { useQuery: vi.fn() } },
     food: {
@@ -40,7 +41,8 @@ const useRemove = trpc.plan.remove.useMutation as unknown as Mock;
 const useBuild = trpc.plan.buildList.useMutation as unknown as Mock;
 const useSync = trpc.plan.syncListServings.useMutation as unknown as Mock;
 const useChecked = trpc.plan.setAllergensChecked.useMutation as unknown as Mock;
-const useFlagged = trpc.allergen.recipesWithAllergens.useQuery as unknown as Mock;
+const useFree = trpc.allergen.allergenFreeRecipes.useQuery as unknown as Mock;
+const useReplace = trpc.plan.replaceRecipe.useMutation as unknown as Mock;
 const useRecipes = trpc.recipe.list.useQuery as unknown as Mock;
 const useUtils = trpc.useUtils as unknown as Mock;
 const useList = trpc.shoppingList.get.useQuery as unknown as Mock;
@@ -53,6 +55,7 @@ let removeMutate: Mock;
 let buildMutate: Mock;
 let syncMutate: Mock;
 let checkedMutate: Mock;
+let replaceMutate: Mock;
 
 const START = '2026-09-20';
 
@@ -67,6 +70,29 @@ function entry(over: Record<string, unknown> = {}) {
     recipe: { id: 'r1', slug: 'soup', title: 'Tomato Soup', servings: 4 },
     allergens: [],
     ...over,
+  };
+}
+
+// `allergen.allergenFreeRecipes` states: still checking, failed, and a fresh answer.
+function checking(over: Record<string, unknown> = {}) {
+  return {
+    data: undefined,
+    isSuccess: false,
+    isError: false,
+    isFetching: true,
+    isFetchedAfterMount: false,
+    refetch: vi.fn(),
+    ...over,
+  };
+}
+function freeAnswer(ids: string[], unchecked = false) {
+  return {
+    data: { ids, unchecked },
+    isSuccess: true,
+    isError: false,
+    isFetching: false,
+    isFetchedAfterMount: true,
+    refetch: vi.fn(),
   };
 }
 
@@ -87,7 +113,9 @@ beforeEach(() => {
   useSync.mockReturnValue({ mutate: syncMutate, isPending: false });
   checkedMutate = vi.fn();
   useChecked.mockReturnValue({ mutate: checkedMutate, isPending: false });
-  useFlagged.mockReturnValue({ data: undefined, isError: false });
+  useFree.mockReturnValue(checking());
+  replaceMutate = vi.fn();
+  useReplace.mockReturnValue({ mutate: replaceMutate, isPending: false, isError: false });
   useAdd.mockReturnValue({ mutate: addMutate, isPending: false, isError: false });
   useUpdate.mockReturnValue({ mutate: updateMutate, isPending: false });
   useRemove.mockReturnValue({ mutate: removeMutate, isPending: false });
@@ -307,8 +335,10 @@ describe('Plan', () => {
       </MemoryRouter>,
     );
     expect(screen.queryByText('Contains shellfish (shrimp)')).not.toBeInTheDocument();
-    const folded = screen.getByRole('button', { name: /Checked for shellfish in Tomato Soup/ });
-    expect(folded).toHaveTextContent('Checked for shellfish');
+    const folded = screen.getByRole('button', {
+      name: /You checked Tomato Soup for shellfish/,
+    });
+    expect(folded).toHaveTextContent('You checked this for shellfish');
     fireEvent.click(folded);
     expect(screen.getByText('Contains shellfish (shrimp)')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Not checked yet: Tomato Soup' }));
@@ -324,7 +354,7 @@ describe('Plan', () => {
     ).toBeInTheDocument();
   });
 
-  it('picks another recipe from those with no allergens, and never from an unchecked list', () => {
+  it('picks another recipe only from a fresh list of allergen-free ones', () => {
     mockWeek([
       entry({
         onList: true,
@@ -337,9 +367,16 @@ describe('Plan', () => {
         { id: 'r1', title: 'Tomato Soup', slug: 'soup', servings: 4 },
         { id: 'r2', title: 'Pilaf', slug: 'pilaf', servings: 6 },
         { id: 'r3', title: 'Shrimp Boil', slug: 'boil', servings: 4 },
+        { id: 'r4', title: 'New Stew', slug: 'stew', servings: 4 },
       ],
       isLoading: false,
     });
+    const rerender = (view: ReturnType<typeof renderPlan>) =>
+      view.rerender(
+        <MemoryRouter>
+          <Plan />
+        </MemoryRouter>,
+      );
     // Still checking: nothing offered.
     const view = renderPlan();
     fireEvent.click(
@@ -350,28 +387,84 @@ describe('Plan', () => {
     );
     expect(screen.queryByText('Pilaf')).not.toBeInTheDocument();
 
-    // The check failed: still nothing offered.
-    useFlagged.mockReturnValue({ data: undefined, isError: true });
-    view.rerender(
-      <MemoryRouter>
-        <Plan />
-      </MemoryRouter>,
-    );
+    // An answer left over from before, refetching or failed to refresh: still nothing offered.
+    useFree.mockReturnValue({ ...freeAnswer(['r2', 'r4']), isFetching: true });
+    rerender(view);
+    expect(screen.queryByText('Pilaf')).not.toBeInTheDocument();
+    const refetch = vi.fn();
+    useFree.mockReturnValue({ ...freeAnswer(['r2', 'r4']), isError: true, refetch });
+    rerender(view);
     expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t check your recipes');
     expect(screen.queryByText('Pilaf')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(refetch).toHaveBeenCalled();
 
-    useFlagged.mockReturnValue({ data: ['r1', 'r3'], isError: false });
-    view.rerender(
-      <MemoryRouter>
-        <Plan />
-      </MemoryRouter>,
-    );
+    // A fresh answer: only what it names, never the meal's own recipe, never one it did not see.
+    useFree.mockReturnValue(freeAnswer(['r1', 'r2']));
+    rerender(view);
     const sheet = screen.getByRole('dialog', { name: 'Instead of Tomato Soup' });
     expect(within(sheet).queryByText('Shrimp Boil')).not.toBeInTheDocument();
+    expect(within(sheet).queryByText('New Stew')).not.toBeInTheDocument();
+    expect(within(sheet).queryByText('Tomato Soup')).not.toBeInTheDocument();
     fireEvent.click(within(sheet).getByText('Pilaf'));
     fireEvent.click(screen.getByRole('button', { name: 'Use this instead' }));
-    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', recipeId: 'r2', servings: 6 });
+    expect(replaceMutate).toHaveBeenCalledWith({ id: 'e1', recipeId: 'r2', servings: 6 });
     expect(addMutate).not.toHaveBeenCalled();
+  });
+
+  it('says why nothing is offered when an allergy cannot be checked', () => {
+    mockWeek([
+      entry({
+        allergens: [{ label: 'Retired', level: 'avoid', words: [], unchecked: true }],
+        allergenKey: 'k1',
+      }),
+    ]);
+    useFree.mockReturnValue(freeAnswer([], true));
+    renderPlan();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Pick another recipe instead of Tomato Soup' }),
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('can’t check for one of your allergies');
+    expect(screen.queryByText('Pilaf')).not.toBeInTheDocument();
+  });
+
+  it('says when a check could not be saved, and when the warning changed meanwhile', () => {
+    mockWeek([
+      entry({
+        allergens: [{ label: 'Shellfish', level: 'avoid', words: ['shrimp'] }],
+        allergenKey: 'k1',
+      }),
+    ]);
+    const view = renderPlan();
+    const options = useChecked.mock.calls.at(-1)![0] as {
+      onError: (err: unknown, input: { id: string }) => void;
+    };
+    act(() => options.onError({ data: { code: 'CONFLICT' } }, { id: 'e1' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('The warning changed');
+    act(() => options.onError({ data: { code: 'INTERNAL_SERVER_ERROR' } }, { id: 'e1' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t save that');
+    view.unmount();
+  });
+
+  it('tells the cook the old meal’s groceries stay on the list after a swap', () => {
+    mockWeek([
+      entry({
+        onList: true,
+        allergens: [{ label: 'Shellfish', level: 'avoid', words: ['shrimp'] }],
+        allergenKey: 'k1',
+      }),
+    ]);
+    useFree.mockReturnValue(freeAnswer(['r2']));
+    renderPlan();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Pick another recipe instead of Tomato Soup' }),
+    );
+    fireEvent.click(screen.getByText('Pilaf'));
+    const options = useReplace.mock.calls.at(-1)![0] as { onSuccess: () => void };
+    act(() => options.onSuccess());
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Tomato Soup’s groceries are still on the list. Pilaf goes on with the next build.',
+    );
   });
 
   it('says when the meals to build are in another week than the one on screen', () => {

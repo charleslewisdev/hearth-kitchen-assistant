@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, gte, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { addDays, DAYS_PER_WEEK, weekStartFor } from '@hearth/shared';
 import { householdSettings, mealPlanEntry, recipe, type mealType } from '../db/schema';
@@ -81,8 +81,6 @@ export interface EntryPatch {
   date?: string;
   meal?: MealType;
   servings?: number;
-  // Another recipe in the same place ("Pick another recipe", D66). It is not on the list yet.
-  recipeId?: string;
 }
 
 // Defaults for a household with no settings row (D45).
@@ -208,7 +206,7 @@ export async function addEntry(householdId: string, input: NewEntry): Promise<Pl
 
 // Change servings, or move the entry to another day or meal. Null when the household has no
 // such entry. Whether it is already on the list does not change: moving a meal does not buy
-// its groceries twice.
+// its groceries twice. A real move opens a folded allergen warning again (D79).
 export async function updateEntry(
   householdId: string,
   id: string,
@@ -219,18 +217,22 @@ export async function updateEntry(
     if (patch.date !== undefined) set.planDate = patch.date;
     if (patch.meal !== undefined) set.meal = patch.meal;
     if (patch.servings !== undefined) set.servings = patch.servings;
-    if (patch.recipeId !== undefined) {
-      const [found] = await tx
-        .select({ id: recipe.id })
-        .from(recipe)
-        .where(and(eq(recipe.householdId, householdId), eq(recipe.id, patch.recipeId)));
-      if (!found) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
-      // The new recipe's groceries are not on the list: the next build adds them. What the old
-      // one put on the list stays, since some of it may already be bought.
-      set.recipeId = patch.recipeId;
-      set.addedToListAt = null;
-      set.listServings = null;
-      set.allergensCheckedKey = null;
+    if (patch.date !== undefined || patch.meal !== undefined) {
+      // Only a real move opens a folded warning: a meal dropped back on its own slot stays as it
+      // was. Compared against the row before this update changes it.
+      await tx
+        .update(mealPlanEntry)
+        .set({ allergensCheckedKey: null })
+        .where(
+          and(
+            eq(mealPlanEntry.householdId, householdId),
+            eq(mealPlanEntry.id, id),
+            or(
+              patch.date !== undefined ? ne(mealPlanEntry.planDate, patch.date) : undefined,
+              patch.meal !== undefined ? ne(mealPlanEntry.meal, patch.meal) : undefined,
+            ),
+          ),
+        );
     }
     if (Object.keys(set).length > 0) {
       await tx
@@ -238,6 +240,46 @@ export async function updateEntry(
         .set(set)
         .where(and(eq(mealPlanEntry.householdId, householdId), eq(mealPlanEntry.id, id)));
     }
+    return oneEntryTx(tx, householdId, id);
+  });
+}
+
+/**
+ * "Pick another recipe" (D66, D79): put a recipe with no allergen at either level in this meal's
+ * place, at the servings given. The server checks the recipe itself, so a picker working from an
+ * old list cannot put a warning back on the plan; a recipe that warns, or one that cannot be
+ * checked, is refused (CONFLICT). The new recipe is not on the list yet, so the next build adds
+ * it; what the old one put on the list stays, since some of it may already be bought. Null when
+ * there is no such entry.
+ */
+export async function replaceRecipe(
+  householdId: string,
+  id: string,
+  recipeId: string,
+  servings: number,
+): Promise<PlanEntry | null> {
+  return withHousehold(householdId, async (tx) => {
+    const [found] = await tx
+      .select({ id: recipe.id })
+      .from(recipe)
+      .where(and(eq(recipe.householdId, householdId), eq(recipe.id, recipeId)));
+    if (!found) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
+    const hits = (await recipesAllergensTx(tx, householdId, [recipeId])).get(recipeId) ?? [];
+    if (hits.length > 0) {
+      throw new TRPCError({ code: 'CONFLICT', message: 'That recipe has one of your allergens' });
+    }
+    const updated = await tx
+      .update(mealPlanEntry)
+      .set({
+        recipeId,
+        servings,
+        addedToListAt: null,
+        listServings: null,
+        allergensCheckedKey: null,
+      })
+      .where(and(eq(mealPlanEntry.householdId, householdId), eq(mealPlanEntry.id, id)))
+      .returning({ id: mealPlanEntry.id });
+    if (updated.length === 0) return null;
     return oneEntryTx(tx, householdId, id);
   });
 }

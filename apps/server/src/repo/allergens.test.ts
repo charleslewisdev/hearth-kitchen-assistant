@@ -10,12 +10,19 @@ import {
   addAllergenWord,
   listAllergens,
   recipeAllergens,
-  recipesWithAllergens,
+  allergenFreeRecipes,
   removeAllergen,
   setAllergenLevel,
   setAllergenWordLevel,
 } from './allergens';
-import { addEntry, buildListFromToday, getWeek, setAllergensChecked, updateEntry } from './plan';
+import {
+  addEntry,
+  buildListFromToday,
+  getWeek,
+  replaceRecipe,
+  setAllergensChecked,
+  updateEntry,
+} from './plan';
 
 const WED = '2026-09-23';
 
@@ -379,9 +386,63 @@ describe('the cook’s answers to a warning (D66)', () => {
     expect(now.allergens).toEqual([]);
     expect(now.allergenKey).toBeNull();
     expect(now.allergensChecked).toBe(false);
-    // Watched again at another level: a warning the cook never answered.
-    await addAllergen(a, { key: 'shellfish', level: 'check' });
+    // Watched again exactly as before: the same warning, but the cook has not read it since.
+    await addAllergen(a, { key: 'shellfish', level: 'avoid' });
+    const back = (await getWeek(a, WED)).entries[0]!;
+    expect(back.allergenKey).toBe(entry.allergenKey);
+    expect(back.allergensChecked).toBe(false);
+  });
+
+  it('opens again after a move there and back, but not after a drop on its own slot', async () => {
+    const a = await createHousehold();
+    const { entry } = await gumbo(a);
+    await setAllergensChecked(a, entry.id, entry.allergenKey);
+    await updateEntry(a, entry.id, { date: WED, meal: 'dinner' });
+    expect((await getWeek(a, WED)).entries[0]!.allergensChecked).toBe(true);
+    await updateEntry(a, entry.id, { meal: 'lunch' });
+    await updateEntry(a, entry.id, { meal: 'dinner' });
     expect((await getWeek(a, WED)).entries[0]!.allergensChecked).toBe(false);
+  });
+
+  it('opens every folded warning when an allergen word or level changes', async () => {
+    const a = await createHousehold();
+    const { entry } = await gumbo(a);
+    const [shellfish] = await listAllergens(a);
+    const fold = async () => {
+      const now = (await getWeek(a, WED)).entries[0]!;
+      await setAllergensChecked(a, entry.id, now.allergenKey);
+      expect((await getWeek(a, WED)).entries[0]!.allergensChecked).toBe(true);
+    };
+    const open = async () =>
+      expect((await getWeek(a, WED)).entries[0]!.allergensChecked).toBe(false);
+    await fold();
+    await addAllergenWord(a, shellfish!.id, 'langoustine');
+    await open();
+    await fold();
+    const word = (await listAllergens(a))[0]!.words[0]!;
+    await setAllergenWordLevel(a, word.id, 'check');
+    await open();
+    await fold();
+    await setAllergenLevel(a, shellfish!.id, 'avoid');
+    await open();
+  });
+
+  it('refuses a key it never gave, and any key for a meal with nothing to warn of', async () => {
+    const a = await createHousehold();
+    const { entry } = await gumbo(a);
+    await expect(setAllergensChecked(a, entry.id, 'made-up')).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+    const plain = await createRecipe(a, {
+      title: 'Rice',
+      servings: 2,
+      ingredientLines: ['1 cup rice'],
+    });
+    const rice = await addEntry(a, { date: WED, meal: 'lunch', recipeId: plain.id, servings: 2 });
+    expect(rice.allergenKey).toBeNull();
+    await expect(setAllergensChecked(a, rice.id, entry.allergenKey)).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
   });
 
   it('picks another recipe in the same place, off the list and unchecked', async () => {
@@ -394,11 +455,11 @@ describe('the cook’s answers to a warning (D66)', () => {
       servings: 4,
       ingredientLines: ['1 lb red beans'],
     });
-    const swapped = await updateEntry(a, entry.id, { recipeId: safe.id });
+    const swapped = await replaceRecipe(a, entry.id, safe.id, 6);
     expect(swapped).toMatchObject({
       date: WED,
       meal: 'dinner',
-      servings: 4,
+      servings: 6,
       onList: false,
       listServings: null,
       allergens: [],
@@ -407,16 +468,26 @@ describe('the cook’s answers to a warning (D66)', () => {
     expect(swapped!.recipe.title).toBe('Red beans');
   });
 
-  it('lists the recipes Pick another recipe leaves out, at either level', async () => {
+  it('refuses to put a recipe that warns in a meal’s place, whatever the picker showed', async () => {
     const a = await createHousehold();
-    expect(await recipesWithAllergens(a)).toEqual([]);
+    const { entry } = await gumbo(a);
+    const boil = await createRecipe(a, {
+      title: 'Crab boil',
+      servings: 4,
+      ingredientLines: ['2 lb crab legs'],
+    });
+    await expect(replaceRecipe(a, entry.id, boil.id, 4)).rejects.toMatchObject({
+      code: 'CONFLICT',
+    });
+    expect((await getWeek(a, WED)).entries[0]!.recipe.title).toBe('Gumbo');
+  });
+
+  it('offers only recipes with no allergen at either level', async () => {
+    const a = await createHousehold();
+    expect(await allergenFreeRecipes(a)).toEqual({ ids: [], unchecked: false });
     await addAllergen(a, { key: 'shellfish', level: 'avoid' });
     await addAllergen(a, { key: 'corn', level: 'check' });
-    const shrimp = await createRecipe(a, {
-      title: 'Shrimp',
-      servings: 2,
-      ingredientLines: ['1 lb shrimp'],
-    });
+    await createRecipe(a, { title: 'Shrimp', servings: 2, ingredientLines: ['1 lb shrimp'] });
     const corn = await createRecipe(a, {
       title: 'Gravy',
       servings: 2,
@@ -427,30 +498,48 @@ describe('the cook’s answers to a warning (D66)', () => {
       servings: 2,
       ingredientLines: ['1 cup rice'],
     });
-    // A line linking the shrimp recipe carries its allergen.
-    const linked = await createRecipe(a, {
+    // A line linking the shrimp recipe carries its allergen, so the bowl is not offered either.
+    await createRecipe(a, {
       title: 'Shrimp bowl',
       servings: 2,
       ingredientLines: ['1 [[Shrimp]]', '1 cup rice'],
     });
-    const ids = await recipesWithAllergens(a);
-    expect(ids.sort()).toEqual([shrimp.id, corn.id, linked.id].sort());
-    expect(ids).not.toContain(plain.id);
+    expect(await allergenFreeRecipes(a)).toEqual({ ids: [plain.id], unchecked: false });
+
+    // A trace the household ignores leaves the recipe offered.
+    const [cornAllergen] = (await listAllergens(a)).filter((x) => x.label === 'Corn');
+    await addAllergenWord(a, cornAllergen!.id, 'cornstarch', 'ignore');
+    expect((await allergenFreeRecipes(a)).ids.sort()).toEqual([plain.id, corn.id].sort());
   });
 
-  it('leaves no recipe looking safe when an allergen cannot be checked', async () => {
+  it('offers no recipe when an allergen cannot be checked', async () => {
+    const a = await createHousehold();
+    await createRecipe(a, { title: 'Rice', servings: 2, ingredientLines: ['1 cup rice'] });
+    await withHousehold(a, (tx) =>
+      tx
+        .insert(householdAllergen)
+        .values({ householdId: a, allergenKey: 'retired-key', label: 'Retired', level: 'avoid' }),
+    );
+    expect(await allergenFreeRecipes(a)).toEqual({ ids: [], unchecked: true });
+  });
+
+  it('treats the household’s own allergen with nothing to match as not checked', async () => {
     const a = await createHousehold();
     const plain = await createRecipe(a, {
       title: 'Rice',
       servings: 2,
       ingredientLines: ['1 cup rice'],
     });
+    // A name no word can be made of, and no words of its own: it could never match anything.
     await withHousehold(a, (tx) =>
       tx
         .insert(householdAllergen)
-        .values({ householdId: a, allergenKey: 'retired-key', label: 'Retired', level: 'avoid' }),
+        .values({ householdId: a, allergenKey: null, label: 'Smør', level: 'avoid' }),
     );
-    expect(await recipesWithAllergens(a)).toEqual([plain.id]);
+    expect(await allergenFreeRecipes(a)).toEqual({ ids: [], unchecked: true });
+    await addEntry(a, { date: WED, meal: 'dinner', recipeId: plain.id, servings: 2 });
+    const [entry] = (await getWeek(a, WED)).entries;
+    expect(entry!.allergens).toMatchObject([{ label: 'Smør', unchecked: true }]);
   });
 
   it('keeps households apart', async () => {
@@ -463,14 +552,16 @@ describe('the cook’s answers to a warning (D66)', () => {
       servings: 2,
       ingredientLines: ['1 lb shrimp'],
     });
-    // B has no allergens, so A's never mark B's recipes.
-    expect(await recipesWithAllergens(b)).toEqual([]);
-    expect(await recipesWithAllergens(a)).not.toContain(bRecipe.id);
-    // B cannot answer A's warning, nor put B's recipe into A's plan.
+    // B has no allergens, so A's never mark B's recipes, and A is never offered B's.
+    expect(await allergenFreeRecipes(b)).toEqual({ ids: [bRecipe.id], unchecked: false });
+    expect((await allergenFreeRecipes(a)).ids).not.toContain(bRecipe.id);
+    // B cannot answer A's warning or swap A's meal, nor put B's recipe into A's plan.
     expect(await setAllergensChecked(b, entry.id, entry.allergenKey)).toBeNull();
     expect((await getWeek(a, WED)).entries[0]!.allergensChecked).toBe(false);
-    await expect(updateEntry(a, entry.id, { recipeId: bRecipe.id })).rejects.toMatchObject({
+    expect(await replaceRecipe(b, entry.id, bRecipe.id, 2)).toBeNull();
+    await expect(replaceRecipe(a, entry.id, bRecipe.id, 2)).rejects.toMatchObject({
       code: 'NOT_FOUND',
     });
+    expect((await getWeek(a, WED)).entries[0]!.recipe.title).toBe('Gumbo');
   });
 });
