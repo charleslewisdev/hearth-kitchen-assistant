@@ -94,8 +94,9 @@ export const ALLERGEN_SWAPS: readonly AllergenSwap[] = [
 
 /**
  * What the table offers for `foodName` under each allergen key given, in table order, each once.
- * A food counts when it is one the entry names or holds one as whole words ("unsalted butter"
- * holds "butter"). No pattern runs over the name.
+ * An entry that names the food exactly wins; failing any, an entry counts when the food ends with
+ * its name as whole words ("unsalted butter" is butter; "almond milk" is milk, not almond; "cream
+ * of tartar" is not cream). No pattern runs over the name.
  */
 export function swapSuggestions(
   foodName: string,
@@ -104,16 +105,16 @@ export function swapSuggestions(
 ): string[] {
   const name = normalizeFoodName(foodName);
   if (name === '') return [];
-  const padded = ` ${name} `;
+  const padded = ` ${name}`;
+  const fitting = table.filter((entry) => allergens.includes(entry.allergen));
+  const names = (entry: AllergenSwap) =>
+    entry.foods.map((f) => normalizeFoodName(f)).filter((n) => n !== '');
+  const exact = fitting.filter((entry) => names(entry).includes(name));
+  const chosen =
+    exact.length > 0
+      ? exact
+      : fitting.filter((entry) => names(entry).some((n) => padded.endsWith(` ${n}`)));
   const out: string[] = [];
-  for (const entry of table) {
-    if (!allergens.includes(entry.allergen)) continue;
-    const fits = entry.foods.some((f) => {
-      const n = normalizeFoodName(f);
-      return n !== '' && (n === name || padded.includes(` ${n} `));
-    });
-    if (!fits) continue;
-    for (const s of entry.instead) if (!out.includes(s)) out.push(s);
-  }
+  for (const entry of chosen) for (const s of entry.instead) if (!out.includes(s)) out.push(s);
   return out;
 }

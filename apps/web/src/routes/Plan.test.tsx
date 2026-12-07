@@ -510,7 +510,10 @@ describe('Plan', () => {
     // The server answers: only the line being saved waited for it.
     const settle = () =>
       act(() => {
-        void (useSetSwap.mock.calls.at(-1)![0] as { onSettled: () => unknown }).onSettled();
+        const opts = useSetSwap.mock.calls.at(-1)![0] as {
+          onSettled: (data: unknown, err: unknown, input: unknown) => unknown;
+        };
+        void opts.onSettled(undefined, null, swap.mock.calls.at(-1)![0]);
       });
     renderPlan();
     // The card names a swap still to pick.

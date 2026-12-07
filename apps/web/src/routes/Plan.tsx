@@ -26,7 +26,12 @@ type Entry = {
   allergenKey?: string | null;
   allergensChecked?: boolean;
   // Lines made with something else on this meal (D81); missing on an older cache.
-  swaps?: Array<{ ingredientId: string; original: string; substitute: string | null }>;
+  swaps?: Array<{
+    ingredientId: string;
+    original: string;
+    substitute: string | null;
+    substituteAllergens?: string[];
+  }>;
   id: string;
   date: string;
   meal: string;
@@ -71,8 +76,8 @@ export function Plan() {
   const [replacing, setReplacing] = useState<Entry | null>(null);
   // A meal whose warning offered "Read the label": the sheet of its foods to remember (D80).
   const [labeling, setLabeling] = useState<Entry | null>(null);
-  // A meal whose warning offered "Swap an ingredient" (D81).
-  const [swapping, setSwapping] = useState<Entry | null>(null);
+  // The meal whose swaps are open (D81), by id, so the sheet reads it as the week now has it.
+  const [swappingId, setSwappingId] = useState<string | null>(null);
   // A line about what the last replacement left on the list.
   const [notice, setNotice] = useState<string | null>(null);
   // The meal whose "I've checked" (or its undo) failed, and why: its warning changed meanwhile, or
@@ -386,7 +391,7 @@ export function Plan() {
                           setReplacing(entry);
                         }}
                         onReadLabel={() => setLabeling(entry)}
-                        onSwap={() => setSwapping(entry)}
+                        onSwap={() => setSwappingId(entry.id)}
                         // Today's and earlier meals only: a meal cannot have been cooked yet.
                         {...(entry.date <= today
                           ? {
@@ -461,7 +466,12 @@ export function Plan() {
         />
       )}
       {labeling && <LabelSheet entry={labeling} onClose={() => setLabeling(null)} />}
-      {swapping && <SwapSheet entry={swapping} onClose={() => setSwapping(null)} />}
+      {swappingId && entries.some((e) => e.id === swappingId) && (
+        <SwapSheet
+          entry={entries.find((e) => e.id === swappingId)!}
+          onClose={() => setSwappingId(null)}
+        />
+      )}
       {notice && (
         <p className={styles.logged} role="status">
           {notice}
@@ -572,6 +582,19 @@ function EntryRow({
         </Link>
         {entry.onList && <span className={styles.onList}>On list</span>}
       </div>
+      {(entry.allergens ?? []).length === 0 && (entry.swaps ?? []).length > 0 && (
+        <div className={styles.entryAllergens}>
+          <SwapList swaps={entry.swaps} />
+          <button
+            type="button"
+            className={styles.textButton}
+            onClick={onSwap}
+            aria-label={`Swaps in ${entry.recipe.title}`}
+          >
+            Swaps
+          </button>
+        </div>
+      )}
       {entry.allergens && entry.allergens.length > 0 && (
         <EntryAllergens
           entry={entry}
@@ -888,6 +911,12 @@ function SwapList({ swaps }: { swaps: Entry['swaps'] }) {
             <>
               Swapped: {s.original} <span aria-hidden="true">→</span>
               <span className={styles.visuallyHidden}> for</span> {s.substitute}
+              {(s.substituteAllergens ?? []).length > 0 && (
+                <span className={styles.swapWarn}>
+                  {' '}
+                  ⚠ names {(s.substituteAllergens ?? []).map((l) => l.toLowerCase()).join(', ')}
+                </span>
+              )}
             </>
           )}
         </li>
@@ -905,12 +934,28 @@ function SwapList({ swaps }: { swaps: Entry['swaps'] }) {
 function SwapSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
   const utils = trpc.useUtils();
   const lines = trpc.plan.swapLines.useQuery({ entryId: entry.id });
-  // The line being saved, so only its controls wait for the server.
-  const [saving, setSaving] = useState<string | null>(null);
+  // The lines being saved, so only their controls wait for the server, and the lines whose last
+  // save failed.
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set());
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [typed, setTyped] = useState<Record<string, string>>({});
+  const without = (set: ReadonlySet<string>, id: string) => {
+    const next = new Set(set);
+    next.delete(id);
+    return next;
+  };
   const set = trpc.plan.setSwap.useMutation({
-    onSettled: () => {
-      setSaving(null);
+    onSuccess: (_data, { ingredientId, change }) => {
+      // A typed name is cleared once saved, never before, so a failure keeps it to retry.
+      if ('substitute' in change && change.substitute !== null) {
+        setTyped((t) =>
+          t[ingredientId]?.trim() === change.substitute ? { ...t, [ingredientId]: '' } : t,
+        );
+      }
+    },
+    onError: (_err, { ingredientId }) => setFailed((f) => new Set(f).add(ingredientId)),
+    onSettled: (_data, _err, { ingredientId }) => {
+      setSaving((s) => without(s, ingredientId));
       return Promise.all([
         utils.plan.swapLines.invalidate(),
         utils.plan.week.invalidate(),
@@ -919,7 +964,8 @@ function SwapSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
     },
   });
   const change = (ingredientId: string, to: { substitute: string | null } | { clear: true }) => {
-    setSaving(ingredientId);
+    setSaving((s) => new Set(s).add(ingredientId));
+    setFailed((f) => without(f, ingredientId));
     set.mutate({ entryId: entry.id, ingredientId, change: to });
   };
   return (
@@ -954,15 +1000,17 @@ function SwapSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
           )}
           <ul className={styles.swapLines}>
             {lines.data.lines.map((line) => {
-              const busy = saving === line.ingredientId;
+              const busy = saving.has(line.ingredientId);
               const text = typed[line.ingredientId] ?? '';
               return (
                 <li key={line.ingredientId} className={styles.swapLine}>
                   <p className={styles.swapOriginal}>
                     {line.rawText}{' '}
-                    <span className={styles.swapWhy}>
-                      ({line.allergens.map((a) => a.label.toLowerCase()).join(', ')})
-                    </span>
+                    {line.allergens.length > 0 && (
+                      <span className={styles.swapWhy}>
+                        ({line.allergens.map((a) => a.label.toLowerCase()).join(', ')})
+                      </span>
+                    )}
                   </p>
                   {line.swap && (
                     <p className={styles.swapNow}>
@@ -1020,7 +1068,6 @@ function SwapSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
                       const value = text.trim();
                       if (!value) return;
                       change(line.ingredientId, { substitute: value });
-                      setTyped((t) => ({ ...t, [line.ingredientId]: '' }));
                     }}
                   >
                     <input
@@ -1041,15 +1088,15 @@ function SwapSheet({ entry, onClose }: { entry: Entry; onClose: () => void }) {
                       Use this
                     </button>
                   </form>
+                  {failed.has(line.ingredientId) && (
+                    <p className={styles.error} role="alert">
+                      Couldn’t save that swap. Please try again.
+                    </p>
+                  )}
                 </li>
               );
             })}
           </ul>
-          {set.isError && (
-            <p className={styles.error} role="alert">
-              Couldn’t save that swap. Please try again.
-            </p>
-          )}
         </>
       )}
     </Sheet>

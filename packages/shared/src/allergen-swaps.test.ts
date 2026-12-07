@@ -16,6 +16,13 @@ describe('swapSuggestions (D81)', () => {
     expect(swapSuggestions('soy sauce', ['wheat', 'soy'])).toEqual(['tamari', 'coconut aminos']);
   });
 
+  it('takes the food by its last words, and an exact entry first', () => {
+    expect(swapSuggestions('almond milk', ['tree-nut', 'milk'])).toEqual(['oat milk']);
+    expect(swapSuggestions('cream of tartar', ['milk'])).toEqual([]);
+    expect(swapSuggestions('egg noodles', ['egg', 'wheat'])).toEqual([]);
+    expect(swapSuggestions('peanut butter', ['peanut'])).toEqual(['sunflower seed butter']);
+  });
+
   it('offers nothing for another allergen, an unknown food or part of a word', () => {
     expect(swapSuggestions('cornstarch', ['milk'])).toEqual([]);
     expect(swapSuggestions('quinoa', ['corn'])).toEqual([]);

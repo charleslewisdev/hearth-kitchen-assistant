@@ -1,7 +1,7 @@
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { findAllergens, swapSuggestions, type AllergenLevel } from '@hearth/shared';
-import { mealPlanEntry, planEntrySwap } from '../db/schema';
+import { mealPlanEntry, planEntrySwap, recipeIngredient } from '../db/schema';
 import { withHousehold, type Tx } from './tenant';
 import { checkableAllergensTx, matchingLinesTx } from './allergens';
 import { entryListCandidates } from './shopping';
@@ -24,6 +24,7 @@ async function ownEntry(tx: Tx, householdId: string, entryId: string) {
       id: mealPlanEntry.id,
       recipeId: mealPlanEntry.recipeId,
       onList: isNotNull(mealPlanEntry.addedToListAt),
+      servings: mealPlanEntry.servings,
       listServings: mealPlanEntry.listServings,
     })
     .from(mealPlanEntry)
@@ -44,7 +45,10 @@ export async function swapLines(
 ): Promise<{ lines: SwapLine[]; unchecked: string[] }> {
   return withHousehold(householdId, async (tx) => {
     const entry = await ownEntry(tx, householdId, entryId);
-    const { lines, unchecked } = await matchingLinesTx(tx, householdId, entry.recipeId);
+    const matched = await matchingLinesTx(tx, householdId, entry.recipeId);
+    // A line that stands for a linked recipe is swapped by its own lines, listed too.
+    const lines = matched.lines.filter((l) => !l.linksRecipe);
+    const unchecked = matched.unchecked;
     const checkable = await checkableAllergensTx(tx, householdId);
     const stored = await tx
       .select({ ingredientId: planEntrySwap.ingredientId, substitute: planEntrySwap.substitute })
@@ -52,8 +56,35 @@ export async function swapLines(
       .where(and(eq(planEntrySwap.householdId, householdId), eq(planEntrySwap.entryId, entryId)));
     const swapOf = new Map(stored.map((s) => [s.ingredientId, s.substitute]));
     const named = (text: string) => findAllergens(text, checkable).map((h) => h.label);
+    // A swap whose line no longer names an allergen is still listed, so it can be taken off.
+    const listed = new Set(lines.map((l) => l.ingredientId));
+    const orphans = stored.filter((s) => !listed.has(s.ingredientId));
+    const orphanRows =
+      orphans.length === 0
+        ? []
+        : await tx
+            .select({ id: recipeIngredient.id, rawText: recipeIngredient.rawText })
+            .from(recipeIngredient)
+            .where(
+              and(
+                eq(recipeIngredient.householdId, householdId),
+                inArray(
+                  recipeIngredient.id,
+                  orphans.map((o) => o.ingredientId),
+                ),
+              ),
+            );
+    const all = [
+      ...lines,
+      ...orphanRows.map((r) => ({
+        ingredientId: r.id,
+        rawText: r.rawText,
+        foodName: null,
+        allergens: [] as Array<{ key: string | null; label: string; level: AllergenLevel }>,
+      })),
+    ];
     return {
-      lines: lines.map((line) => {
+      lines: all.map((line) => {
         const keys = line.allergens.flatMap((a) => (a.key ? [a.key] : []));
         const out: SwapLine = {
           ingredientId: line.ingredientId,
@@ -91,9 +122,25 @@ export async function setSwap(
 ): Promise<void> {
   await withHousehold(householdId, async (tx) => {
     const entry = await ownEntry(tx, householdId, entryId);
-    const { lines } = await matchingLinesTx(tx, householdId, entry.recipeId);
-    if (!lines.some((l) => l.ingredientId === ingredientId)) {
-      throw new TRPCError({ code: 'NOT_FOUND', message: 'No such line to swap on this meal' });
+    const stored = await tx
+      .select({ ingredientId: planEntrySwap.ingredientId, substitute: planEntrySwap.substitute })
+      .from(planEntrySwap)
+      .where(and(eq(planEntrySwap.householdId, householdId), eq(planEntrySwap.entryId, entryId)));
+    // A swap already made can always be taken off, even once its line names no allergen; a new
+    // one only on a line that names one, and not on a line standing for a linked recipe.
+    const isStored = stored.some((s) => s.ingredientId === ingredientId);
+    if (!('clear' in change && isStored)) {
+      const { lines } = await matchingLinesTx(tx, householdId, entry.recipeId);
+      const line = lines.find((l) => l.ingredientId === ingredientId);
+      if (!line) {
+        throw new TRPCError({ code: 'NOT_FOUND', message: 'No such line to swap on this meal' });
+      }
+      if (line.linksRecipe) {
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'Swap a line inside the linked recipe instead',
+        });
+      }
     }
     let substitute: string | null = null;
     if ('substitute' in change && change.substitute !== null) {
@@ -105,18 +152,16 @@ export async function setSwap(
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Name what to use instead' });
       }
     }
-    const stored = await tx
-      .select({ ingredientId: planEntrySwap.ingredientId, substitute: planEntrySwap.substitute })
-      .from(planEntrySwap)
-      .where(and(eq(planEntrySwap.householdId, householdId), eq(planEntrySwap.entryId, entryId)));
     const next = [
       ...stored.filter((s) => s.ingredientId !== ingredientId),
       ...('clear' in change ? [] : [{ ingredientId, substitute }]),
     ];
 
-    if (entry.onList && entry.listServings !== null) {
-      const before = await entryListCandidates(tx, householdId, entry, entry.listServings);
-      const after = await entryListCandidates(tx, householdId, entry, entry.listServings, next);
+    if (entry.onList) {
+      // The servings the list holds amounts for; an entry from before D61 is at its own.
+      const servings = entry.listServings ?? entry.servings;
+      const before = await entryListCandidates(tx, householdId, entry, servings);
+      const after = await entryListCandidates(tx, householdId, entry, servings, next);
       await applyListDiffTx(tx, householdId, before ?? [], after ?? []);
     }
 

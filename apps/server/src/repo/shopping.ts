@@ -12,13 +12,14 @@ import {
   quantityToBuy,
   type ScalingMode,
 } from '@hearth/shared';
-import type { BuyUnit, LabelMark, ListAmount } from '@hearth/shared';
+import { normalizeFoodName, type BuyUnit, type LabelMark, type ListAmount } from '@hearth/shared';
 import {
   foodLabelCheck,
   shoppingList,
   shoppingListItem,
   shoppingListItemSource,
   planEntrySwap,
+  mealPlanEntry,
   recipe,
   recipeIngredient,
   food,
@@ -57,6 +58,10 @@ export interface ShoppingItem {
   // Filled when the list loads (`loadActiveList`); an item a mutation returns carries none, so
   // read the list again rather than trusting it.
   labelChecks: string[];
+  // What a planned meal's swap says about this line (D81): "instead of cornstarch" on the
+  // substitute, "pick a swap for cornstarch" on an original still to swap. Worked out when the
+  // list loads, from the swaps of meals on the list; an item a mutation returns carries none.
+  swapNotes: string[];
 }
 
 export interface ItemShare {
@@ -118,6 +123,7 @@ function toItem(
     buyUnit,
     shares: [],
     labelChecks: [],
+    swapNotes: [],
   };
 }
 
@@ -151,6 +157,7 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       buyUnit: food.buyUnit,
       buyUnitSize: food.buyUnitSize,
       buyUnitOf: food.buyUnitOf,
+      normalizedName: food.normalizedName,
     })
     .from(shoppingListItem)
     .leftJoin(food, eq(food.id, shoppingListItem.foodId))
@@ -173,10 +180,12 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     householdId,
     rows.flatMap((r) => (r.item.foodId ? [r.item.foodId] : [])),
   );
+  const notes = await swapNotesTx(tx, householdId);
   const items = rows.map((r) => ({
     ...toItem(r.item, toBuyUnit(r.buyUnit, r.buyUnitSize, r.buyUnitOf)),
     shares: shares.get(r.item.id) ?? [],
     labelChecks: r.item.foodId ? (checks.get(r.item.foodId) ?? []).map((c) => c.label) : [],
+    swapNotes: notes(r.item, r.normalizedName),
   }));
   const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
   const marked = await tx
@@ -215,6 +224,66 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       normalizedName: f.normalizedName,
       labels: (labelChecksByFood.get(f.foodId) ?? []).map((c) => c.label),
     })),
+  };
+}
+
+/** How long after Build puts a meal on the list its swaps still speak for the list (D81). */
+const SWAP_NOTE_DAYS = 14;
+
+/**
+ * The swaps of planned meals on the list (built within the last two weeks), as a
+ * function from a list line to what they say about it (D81):
+ * - a substitute's line (its food's name is the substitute's) says "instead of cornstarch";
+ * - an original's line (its food, or for a line with no food, its text) says "pick a swap for
+ *   cornstarch" while none is picked, or "swapped for arrowroot" when the original has no food
+ *   and so stayed on the list.
+ * Read at load, so a merge, an edit or two meals sharing a line can never lose or strand a note.
+ */
+async function swapNotesTx(
+  tx: Tx,
+  householdId: string,
+): Promise<(item: { foodId: string | null; name: string }, normalized: string | null) => string[]> {
+  const rows = await tx
+    .select({
+      substitute: planEntrySwap.substitute,
+      rawText: recipeIngredient.rawText,
+      foodId: recipeIngredient.foodId,
+      foodName: food.name,
+    })
+    .from(planEntrySwap)
+    .innerJoin(mealPlanEntry, eq(mealPlanEntry.id, planEntrySwap.entryId))
+    .innerJoin(recipeIngredient, eq(recipeIngredient.id, planEntrySwap.ingredientId))
+    .leftJoin(food, eq(food.id, recipeIngredient.foodId))
+    .where(
+      and(
+        eq(planEntrySwap.householdId, householdId),
+        sql`${mealPlanEntry.addedToListAt} >= now() - make_interval(days => ${SWAP_NOTE_DAYS}::int)`,
+      ),
+    );
+  const swaps = rows.map((r) => ({
+    original: r.foodName ?? r.rawText,
+    rawText: r.rawText,
+    foodId: r.foodId,
+    substitute: r.substitute,
+    substituteName:
+      r.substitute === null
+        ? null
+        : normalizeFoodName(parseIngredientLine(r.substitute).foodName || r.substitute),
+  }));
+  return (item, normalized) => {
+    const out: string[] = [];
+    const add = (note: string) => {
+      if (!out.includes(note)) out.push(note);
+    };
+    for (const s of swaps) {
+      const isOriginal = s.foodId !== null ? item.foodId === s.foodId : item.name === s.rawText;
+      if (isOriginal && s.substitute === null) add(`pick a swap for ${s.original}`);
+      else if (isOriginal && s.foodId === null) add(`swapped for ${s.substitute}`);
+      if (s.substituteName !== null && normalized !== null && normalized === s.substituteName) {
+        add(`instead of ${s.original}`);
+      }
+    }
+    return out;
   };
 }
 
@@ -289,22 +358,17 @@ export interface Candidate {
   name: string;
   quantity: number | null;
   unit: string | null;
-  // No recipe note: "peeled and cut in half" is how to prepare it, not what to buy (D77). Only a
-  // swap writes one: "instead of cornstarch", or "pick a swap" (D81).
-  note?: string | null;
+  // No note: "peeled and cut in half" is how to prepare it, not what to buy (D77). A swap's
+  // "instead of" is worked out when the list loads (D81), not written here.
   department: string | null;
   sourceRecipeId: string;
 }
 
 /** A planned meal's swap, ready to apply to its recipe line (D81). */
 export interface ResolvedSwap {
-  // The food to buy instead; null while no substitute is picked.
+  // The food to buy instead; null while no substitute is picked (the original is bought).
   food: { id: string; name: string; department: string | null; alwaysHave: boolean } | null;
-  note: string;
 }
-
-/** The note a pending swap leaves on the original line. */
-export const PICK_A_SWAP = 'pick a swap';
 
 // Add a recipe's ingredients to the active list, scaled from the recipe's own
 // serving count to `servings`, aggregating where possible. A range buys its high end
@@ -390,17 +454,17 @@ async function recipeCandidates(
     );
     const mode = ing.scalingMode as ScalingMode;
 
-    // A swap on this meal (D81): buy the substitute in the same amount, or, with none picked yet,
-    // keep the original flagged. A swapped line that links a recipe is not expanded.
+    // A swap on this meal (D81): buy the substitute in the same amount. With none picked yet the
+    // original is bought as it is; the list flags it when it loads. Never-bought substitutes
+    // (water) and ones always on hand stay off the list, as any line would.
     const swap = swaps.get(ing.id);
     if (swap?.food) {
-      if (swap.food.alwaysHave) continue;
+      if (swap.food.alwaysHave || isNeverBought(swap.food.name)) continue;
       candidates.push({
         foodId: swap.food.id,
         name: swap.food.name,
         quantity: scale({ quantity, mode }, servingsChange),
         unit: ing.unit,
-        note: swap.note,
         department: swap.food.department,
         sourceRecipeId: recipeRow.id,
       });
@@ -408,13 +472,7 @@ async function recipeCandidates(
     }
 
     const linked = ing.linkedRecipeId;
-    if (
-      swap === undefined &&
-      linked !== null &&
-      !path.has(linked) &&
-      path.size <= MAX_LINK_DEPTH &&
-      budget.left > 0
-    ) {
+    if (linked !== null && !path.has(linked) && path.size <= MAX_LINK_DEPTH && budget.left > 0) {
       budget.left--;
       const perRecipe = ing.unit === null && quantity !== null ? quantity : 1;
       const batches = scale({ quantity: perRecipe, mode }, servingsChange) ?? 1;
@@ -437,7 +495,7 @@ async function recipeCandidates(
     // Food is judged by the food its line parses to.
     if (isNeverBought(ing.foodName ?? parseIngredientLine(ing.rawText).foodName)) continue;
     // The household always has it (D65): it shows under "Assumed on hand" instead.
-    if (ing.alwaysHave && !swap) continue;
+    if (ing.alwaysHave) continue;
 
     candidates.push({
       foodId: ing.foodId,
@@ -445,7 +503,6 @@ async function recipeCandidates(
       name: ing.foodName ?? ing.rawText,
       quantity: scale({ quantity, mode }, servingsChange),
       unit: ing.unit,
-      ...(swap ? { note: swap.note } : {}),
       department: ing.department,
       sourceRecipeId: recipeRow.id,
     });
@@ -457,78 +514,6 @@ async function recipeCandidates(
 // adds a week of recipes in one transaction and aggregates exactly as adding them one by one.
 // Linked recipes are expanded into their ingredients, and each such item's `sourceRecipeId` is
 // the recipe it came from (the dough, not the pizza).
-// A swap's note joins a line's notes once, kept through later merges (D81).
-async function addNoteTx(
-  tx: Tx,
-  householdId: string,
-  itemId: string,
-  note: string | null | undefined,
-): Promise<void> {
-  if (!note) return;
-  await tx
-    .update(shoppingListItem)
-    .set({
-      note: sql`case
-        when ${shoppingListItem.note} is null or ${shoppingListItem.note} = '' then ${note}
-        when position(${note} in ${shoppingListItem.note}) > 0 then ${shoppingListItem.note}
-        else ${shoppingListItem.note} || '; ' || ${note}
-      end`,
-    })
-    .where(and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.id, itemId)));
-}
-
-/** Put a swap's note on the unchecked lines of a food already on the list (D81). */
-export async function addNoteToFoodTx(
-  tx: Tx,
-  householdId: string,
-  foodId: string | null,
-  note: string,
-): Promise<void> {
-  if (foodId === null) return;
-  const rows = await tx
-    .select({ id: shoppingListItem.id })
-    .from(shoppingListItem)
-    .where(
-      and(
-        eq(shoppingListItem.householdId, householdId),
-        eq(shoppingListItem.foodId, foodId),
-        eq(shoppingListItem.checked, false),
-      ),
-    );
-  for (const row of rows) await addNoteTx(tx, householdId, row.id, note);
-}
-
-/** Take a swap's note off the unchecked lines of a food once the swap no longer applies. */
-export async function removeNoteTx(
-  tx: Tx,
-  householdId: string,
-  foodId: string | null,
-  note: string,
-): Promise<void> {
-  if (foodId === null) return;
-  const rows = await tx
-    .select({ id: shoppingListItem.id, note: shoppingListItem.note })
-    .from(shoppingListItem)
-    .where(
-      and(
-        eq(shoppingListItem.householdId, householdId),
-        eq(shoppingListItem.foodId, foodId),
-        eq(shoppingListItem.checked, false),
-      ),
-    );
-  for (const row of rows) {
-    if (row.note === null || !row.note.includes(note)) continue;
-    const kept = row.note
-      .split('; ')
-      .filter((part) => part !== note)
-      .join('; ');
-    await tx
-      .update(shoppingListItem)
-      .set({ note: kept === '' ? null : kept })
-      .where(and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.id, row.id)));
-  }
-}
-
 export async function addRecipeToListTx(
   tx: Tx,
   householdId: string,
@@ -580,33 +565,15 @@ export async function entrySwapsTx(
       .from(planEntrySwap)
       .where(and(eq(planEntrySwap.householdId, householdId), eq(planEntrySwap.entryId, entryId))));
   const out = new Map<string, ResolvedSwap>();
-  if (stored.length === 0) return out;
-  const originals = await tx
-    .select({ id: recipeIngredient.id, rawText: recipeIngredient.rawText, foodName: food.name })
-    .from(recipeIngredient)
-    .leftJoin(food, eq(food.id, recipeIngredient.foodId))
-    .where(
-      and(
-        eq(recipeIngredient.householdId, householdId),
-        inArray(
-          recipeIngredient.id,
-          stored.map((s) => s.ingredientId),
-        ),
-      ),
-    );
-  const nameOf = new Map(originals.map((o) => [o.id, o.foodName ?? o.rawText]));
   for (const swap of stored) {
-    const original = nameOf.get(swap.ingredientId);
-    if (original === undefined) continue;
     if (swap.substitute === null) {
-      out.set(swap.ingredientId, { food: null, note: `${PICK_A_SWAP} for ${original}` });
+      out.set(swap.ingredientId, { food: null });
       continue;
     }
     const parsed = parseIngredientLine(swap.substitute).foodName || swap.substitute;
     const row = await findOrCreateFood(tx, householdId, parsed);
     out.set(swap.ingredientId, {
       food: { id: row.id, name: row.name, department: row.department, alwaysHave: row.alwaysHave },
-      note: `instead of ${original}`,
     });
   }
   return out;
@@ -674,13 +641,11 @@ export async function addCandidatesTx(
         }))
       ) {
         await recordShareTx(tx, householdId, existing.id, candidate);
-        await addNoteTx(tx, householdId, existing.id, candidate.note);
         continue;
       }
       const mergedInto = await mergeInFamily(tx, householdId, list.id, candidate);
       if (mergedInto !== null) {
         await recordShareTx(tx, householdId, mergedInto, candidate);
-        await addNoteTx(tx, householdId, mergedInto, candidate.note);
         continue;
       }
     }
@@ -694,7 +659,7 @@ export async function addCandidatesTx(
         name: candidate.name,
         quantity: candidate.quantity == null ? null : String(candidate.quantity),
         unit: candidate.unit,
-        note: candidate.note ?? null,
+        note: null,
         department: candidate.department,
         checked: false,
         source: 'recipe',

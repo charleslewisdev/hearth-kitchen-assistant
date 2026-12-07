@@ -488,11 +488,6 @@ export interface LabelFood {
   allergens: Array<{ allergenId: string; label: string; level: AllergenLevel; checked: boolean }>;
 }
 
-/**
- * The foods in a recipe, linked recipes followed, that name a household allergen: what "Read the
- * label" offers to remember (D80). A matching line with no food is returned as its text, since
- * there is nothing to remember it on. An allergen that cannot be checked has no food to name.
- */
 /** The household allergens Hearth can look for, as the matcher takes them. */
 export async function checkableAllergensTx(tx: Tx, householdId: string): Promise<AllergenToFind[]> {
   return splitCheckable(await householdAllergensTx(tx, householdId)).checkable;
@@ -505,6 +500,8 @@ export interface MatchingLine {
   rawText: string;
   foodId: string | null;
   foodName: string | null;
+  // The line stands for a recipe of the household's own ("1 batch peanut sauce").
+  linksRecipe: boolean;
   allergens: Array<{
     allergenId: string;
     key: string | null;
@@ -577,6 +574,7 @@ export async function matchingLinesTx(
         rawText: row.rawText,
         foodId: row.foodId,
         foodName: row.foodName,
+        linksRecipe: row.linkedRecipeId !== null,
         allergens: [],
       };
       for (const hit of hits) {

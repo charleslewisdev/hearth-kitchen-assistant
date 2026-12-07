@@ -5,7 +5,7 @@ import { createHousehold, liftHouseholdCap } from '../../test/factories';
 import { planEntrySwap } from '../db/schema';
 import { withHousehold } from './tenant';
 import { createRecipe, updateRecipe } from './recipes';
-import { addAllergen } from './allergens';
+import { addAllergen, listAllergens, removeAllergen } from './allergens';
 import { getActiveList } from './shopping';
 import {
   addEntry,
@@ -37,7 +37,7 @@ async function listLines(a: string) {
     name: i.name,
     quantity: i.quantity,
     unit: i.unit,
-    note: i.note,
+    notes: i.swapNotes,
   }));
 }
 
@@ -78,12 +78,17 @@ describe('swap the ingredient (D81)', () => {
     await buildListFromToday(a, SUNDAY);
     expect(await listLines(a)).toEqual(
       expect.arrayContaining([
-        { name: 'arrowroot', quantity: 2, unit: 'tbsp', note: 'instead of cornstarch' },
+        { name: 'arrowroot', quantity: 2, unit: 'tbsp', notes: ['instead of cornstarch'] },
       ]),
     );
     expect((await listLines(a)).some((l) => l.name === 'cornstarch')).toBe(false);
     expect((await getWeek(a, WED)).entries[0]!.swaps).toEqual([
-      { ingredientId: line.ingredientId, original: '2 tbsp cornstarch', substitute: 'arrowroot' },
+      {
+        ingredientId: line.ingredientId,
+        original: '2 tbsp cornstarch',
+        substitute: 'arrowroot',
+        substituteAllergens: [],
+      },
     ]);
   });
 
@@ -94,7 +99,7 @@ describe('swap the ingredient (D81)', () => {
     await buildListFromToday(a, SUNDAY);
     expect(await listLines(a)).toEqual(
       expect.arrayContaining([
-        { name: 'cornstarch', quantity: 2, unit: 'tbsp', note: 'pick a swap for cornstarch' },
+        { name: 'cornstarch', quantity: 2, unit: 'tbsp', notes: ['pick a swap for cornstarch'] },
       ]),
     );
   });
@@ -104,7 +109,7 @@ describe('swap the ingredient (D81)', () => {
     const { entry, line } = await gravy(a);
     await buildListFromToday(a, SUNDAY);
     const before = await listLines(a);
-    expect(before).toContainEqual({ name: 'cornstarch', quantity: 2, unit: 'tbsp', note: null });
+    expect(before).toContainEqual({ name: 'cornstarch', quantity: 2, unit: 'tbsp', notes: [] });
 
     // Marked with none picked: the line stays, flagged.
     await setSwap(a, entry.id, line.ingredientId, { substitute: null });
@@ -112,7 +117,7 @@ describe('swap the ingredient (D81)', () => {
       name: 'cornstarch',
       quantity: 2,
       unit: 'tbsp',
-      note: 'pick a swap for cornstarch',
+      notes: ['pick a swap for cornstarch'],
     });
 
     // Picked: the original's share comes off, the substitute goes on.
@@ -123,14 +128,14 @@ describe('swap the ingredient (D81)', () => {
       name: 'tapioca starch',
       quantity: 2,
       unit: 'tbsp',
-      note: 'instead of cornstarch',
+      notes: ['instead of cornstarch'],
     });
 
     // Taken off: back as it was.
     await setSwap(a, entry.id, line.ingredientId, { clear: true });
     now = await listLines(a);
     expect(now.some((l) => l.name === 'tapioca starch')).toBe(false);
-    expect(now).toContainEqual({ name: 'cornstarch', quantity: 2, unit: 'tbsp', note: null });
+    expect(now).toContainEqual({ name: 'cornstarch', quantity: 2, unit: 'tbsp', notes: [] });
     expect((await getWeek(a, WED)).entries[0]!.swaps).toEqual([]);
   });
 
@@ -141,12 +146,12 @@ describe('swap the ingredient (D81)', () => {
     await buildListFromToday(a, SUNDAY);
     await setSwap(a, entry.id, line.ingredientId, { substitute: 'arrowroot' });
     const now = await listLines(a);
-    expect(now).toContainEqual({ name: 'cornstarch', quantity: 2, unit: 'tbsp', note: null });
+    expect(now).toContainEqual({ name: 'cornstarch', quantity: 2, unit: 'tbsp', notes: [] });
     expect(now).toContainEqual({
       name: 'arrowroot',
       quantity: 2,
       unit: 'tbsp',
-      note: 'instead of cornstarch',
+      notes: ['instead of cornstarch'],
     });
   });
 
@@ -212,6 +217,105 @@ describe('swap the ingredient (D81)', () => {
       setSwap(a, entry.id, line.ingredientId, { substitute: '   ' }),
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' });
     expect(recipe.id).toBeTruthy();
+  });
+
+  it('keeps a shared flag while another meal still needs it', async () => {
+    const a = await createHousehold();
+    const { recipe, entry, line } = await gravy(a);
+    const other = await addEntry(a, { date: WED, meal: 'lunch', recipeId: recipe.id, servings: 2 });
+    await buildListFromToday(a, SUNDAY);
+    await setSwap(a, entry.id, line.ingredientId, { substitute: null });
+    await setSwap(a, other.id, line.ingredientId, { substitute: null });
+    // One meal picks; the other's share stays, still flagged.
+    await setSwap(a, entry.id, line.ingredientId, { substitute: 'arrowroot' });
+    const now = await listLines(a);
+    expect(now).toContainEqual({
+      name: 'cornstarch',
+      quantity: 2,
+      unit: 'tbsp',
+      notes: ['pick a swap for cornstarch'],
+    });
+    expect(now).toContainEqual({
+      name: 'arrowroot',
+      quantity: 2,
+      unit: 'tbsp',
+      notes: ['instead of cornstarch'],
+    });
+  });
+
+  it('swaps a line with no amount on a list already built', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { key: 'wheat', level: 'avoid' });
+    const bread = await createRecipe(a, {
+      title: 'Flatbread',
+      servings: 2,
+      ingredientLines: ['flour, for dusting', '1 cup water'],
+    });
+    const meal = await addEntry(a, { date: WED, meal: 'dinner', recipeId: bread.id, servings: 2 });
+    await buildListFromToday(a, SUNDAY);
+    expect((await listLines(a)).map((l) => l.name)).toEqual(['flour']);
+    const flour = (await swapLines(a, meal.id)).lines[0]!;
+    await setSwap(a, meal.id, flour.ingredientId, { substitute: 'rice flour' });
+    expect(await listLines(a)).toEqual([
+      { name: 'rice flour', quantity: null, unit: null, notes: ['instead of flour'] },
+    ]);
+    await setSwap(a, meal.id, flour.ingredientId, { clear: true });
+    expect(await listLines(a)).toEqual([{ name: 'flour', quantity: null, unit: null, notes: [] }]);
+  });
+
+  it('can take a swap off once its line names no allergen, and keeps it through a move', async () => {
+    const a = await createHousehold();
+    const { entry, line } = await gravy(a);
+    await setSwap(a, entry.id, line.ingredientId, { substitute: 'arrowroot' });
+    await updateEntry(a, entry.id, { date: '2026-09-24' });
+    expect((await getWeek(a, WED)).entries[0]!.swaps).toHaveLength(1);
+    const [corn] = await listAllergens(a);
+    await removeAllergen(a, corn!.id);
+    // Still listed, so it can be found, and taken off.
+    expect((await swapLines(a, entry.id)).lines).toMatchObject([
+      { ingredientId: line.ingredientId, allergens: [], swap: { substitute: 'arrowroot' } },
+    ]);
+    await setSwap(a, entry.id, line.ingredientId, { clear: true });
+    expect((await getWeek(a, WED)).entries[0]!.swaps).toEqual([]);
+  });
+
+  it('swaps a linked recipe by its own lines, and a pending swap keeps the rest', async () => {
+    const a = await createHousehold();
+    await addAllergen(a, { key: 'peanut', level: 'avoid' });
+    await createRecipe(a, {
+      title: 'Peanut sauce',
+      servings: 2,
+      ingredientLines: ['2 tbsp peanut butter', '1 lime'],
+    });
+    const noodles = await createRecipe(a, {
+      title: 'Noodles',
+      servings: 2,
+      ingredientLines: ['1 batch [[Peanut sauce]]', '8 oz rice noodles'],
+    });
+    const meal = await addEntry(a, {
+      date: WED,
+      meal: 'dinner',
+      recipeId: noodles.id,
+      servings: 2,
+    });
+    const { lines } = await swapLines(a, meal.id);
+    // The linking line is not offered; the line inside it is.
+    expect(lines.map((l) => l.rawText)).toEqual(['2 tbsp peanut butter']);
+    await buildListFromToday(a, SUNDAY);
+    await setSwap(a, meal.id, lines[0]!.ingredientId, { substitute: null });
+    const names = (await listLines(a)).map((l) => l.name).sort();
+    expect(names).toEqual(['lime', 'peanut butter', 'rice noodles']);
+    expect((await listLines(a)).find((l) => l.name === 'peanut butter')!.notes).toEqual([
+      'pick a swap for peanut butter',
+    ]);
+  });
+
+  it('never puts water on the list as a substitute', async () => {
+    const a = await createHousehold();
+    const { entry, line } = await gravy(a);
+    await setSwap(a, entry.id, line.ingredientId, { substitute: 'water' });
+    await buildListFromToday(a, SUNDAY);
+    expect((await listLines(a)).map((l) => l.name)).toEqual(['stock']);
   });
 
   it('keeps households apart', async () => {

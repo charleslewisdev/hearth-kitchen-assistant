@@ -609,7 +609,12 @@
 }
 
 .swapWarn {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
   font-weight: 700;
+  background: var(--color-danger-bg);
   color: var(--color-danger-text);
 }
 
