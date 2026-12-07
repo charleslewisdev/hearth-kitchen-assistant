@@ -107,6 +107,21 @@ describe('ShoppingList', () => {
     expect(screen.getByText(/Check label: corn, milk/)).toBeInTheDocument();
   });
 
+  it('shows what a planned meal’s swap says about a line (D81)', () => {
+    mockQuery([
+      makeItem({ id: 'i1', name: 'arrowroot', foodId: 'f1', swapNotes: ['instead of cornstarch'] }),
+      makeItem({
+        id: 'i2',
+        name: 'baking powder',
+        foodId: 'f2',
+        swapNotes: ['pick a swap for baking powder'],
+      }),
+    ]);
+    renderList();
+    expect(screen.getByText('instead of cornstarch')).toBeInTheDocument();
+    expect(screen.getByText(/pick a swap for baking powder/)).toBeInTheDocument();
+  });
+
   it('keeps “Check label” on a line once it is ticked', () => {
     mockQuery([
       makeItem({

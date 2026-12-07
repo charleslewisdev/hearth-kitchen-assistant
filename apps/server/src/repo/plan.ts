@@ -1,19 +1,26 @@
 import { createHash } from 'node:crypto';
-import { and, asc, eq, gte, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
-import { addDays, DAYS_PER_WEEK, weekStartFor } from '@hearth/shared';
-import { householdSettings, mealPlanEntry, recipe, type mealType } from '../db/schema';
+import { addDays, DAYS_PER_WEEK, findAllergens, weekStartFor } from '@hearth/shared';
+import {
+  householdSettings,
+  mealPlanEntry,
+  planEntrySwap,
+  recipe,
+  recipeIngredient,
+  shoppingListItem,
+  type mealType,
+} from '../db/schema';
 import { withHousehold, type Tx } from './tenant';
-import { recipesAllergensTx } from './allergens';
+import { checkableAllergensTx, recipesAllergensTx } from './allergens';
 import type { AllergenHit } from '@hearth/shared';
 
 // A plan entry's meal slot: the `meal_type` enum, narrower than a recipe's types.
 type MealType = (typeof mealType.enumValues)[number];
 import {
   addCandidatesTx,
-  addRecipeToListTx,
   addRunningLowTx,
-  recipeListCandidates,
+  entryListCandidates,
   subtractFromListTx,
   type Candidate,
 } from './shopping';
@@ -35,6 +42,14 @@ export interface PlanEntry {
   allergenKey: string | null;
   // The cook said "I've checked" to this very warning: the planner folds it, never hides it.
   allergensChecked: boolean;
+  // Recipe lines made with something else on this meal (D81); substitute null: not picked yet.
+  swaps: Array<{
+    ingredientId: string;
+    original: string;
+    substitute: string | null;
+    // Household allergens the substitute itself names: the swap is no safer than the original.
+    substituteAllergens: string[];
+  }>;
 }
 
 /**
@@ -132,6 +147,29 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
     householdId,
     rows.map((r) => r.recipeId),
   );
+  const swapRows =
+    rows.length === 0
+      ? []
+      : await tx
+          .select({
+            entryId: planEntrySwap.entryId,
+            ingredientId: planEntrySwap.ingredientId,
+            original: recipeIngredient.rawText,
+            substitute: planEntrySwap.substitute,
+          })
+          .from(planEntrySwap)
+          .innerJoin(recipeIngredient, eq(recipeIngredient.id, planEntrySwap.ingredientId))
+          .where(
+            and(
+              eq(planEntrySwap.householdId, householdId),
+              inArray(
+                planEntrySwap.entryId,
+                rows.map((r) => r.id),
+              ),
+            ),
+          )
+          .orderBy(asc(planEntrySwap.createdAt), asc(planEntrySwap.id));
+  const checkable = swapRows.length === 0 ? [] : await checkableAllergensTx(tx, householdId);
   return rows.map((r): PlanEntry => {
     const hits = allergens.get(r.recipeId) ?? [];
     const key = allergenKey(r, hits);
@@ -146,6 +184,15 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
       allergens: hits,
       allergenKey: key,
       allergensChecked: key !== null && r.checkedKey === key,
+      swaps: swapRows
+        .filter((w) => w.entryId === r.id)
+        .map(({ ingredientId, original, substitute }) => ({
+          ingredientId,
+          original,
+          substitute,
+          substituteAllergens:
+            substitute === null ? [] : findAllergens(substitute, checkable).map((h) => h.label),
+        })),
     };
   });
 }
@@ -268,6 +315,10 @@ export async function replaceRecipe(
     if (hits.length > 0) {
       throw new TRPCError({ code: 'CONFLICT', message: 'That recipe has one of your allergens' });
     }
+    // The old recipe's swaps name its lines, which the new recipe does not have.
+    await tx
+      .delete(planEntrySwap)
+      .where(and(eq(planEntrySwap.householdId, householdId), eq(planEntrySwap.entryId, id)));
     const updated = await tx
       .update(mealPlanEntry)
       .set({
@@ -355,7 +406,9 @@ export async function buildListFromToday(
       .for('update', { skipLocked: true });
 
     for (const entry of pending) {
-      await addRecipeToListTx(tx, householdId, entry.recipeId, entry.servings);
+      const candidates = await entryListCandidates(tx, householdId, entry, entry.servings);
+      if (!candidates) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
+      await addCandidatesTx(tx, householdId, candidates);
       await tx
         .update(mealPlanEntry)
         .set({ addedToListAt: sql`now()`, listServings: entry.servings })
@@ -380,6 +433,84 @@ function totals(candidates: Candidate[]): Map<string, { candidate: Candidate; qu
     else byKey.set(key, { candidate: c, quantity: c.quantity });
   }
   return byKey;
+}
+
+/**
+ * Bring the list from holding `before` to holding `after`: add what grew, take what shrank off
+ * unchecked items (D61). A line with no amount or no food ("flour, for dusting") cannot be summed,
+ * so it is matched whole: one that left is removed from this recipe's unchecked rows, one that
+ * arrived is added (D81).
+ */
+export async function applyListDiffTx(
+  tx: Tx,
+  householdId: string,
+  before: Candidate[],
+  after: Candidate[],
+  // Only a swap moves whole lines; a servings change leaves lines it cannot sum alone (D61).
+  { wholeLines }: { wholeLines: boolean },
+): Promise<void> {
+  const was = totals(before);
+  const now = totals(after);
+  const adds: Candidate[] = [];
+  for (const key of new Set([...was.keys(), ...now.keys()])) {
+    const had = was.get(key);
+    const has = now.get(key);
+    const diff = Math.round(((has?.quantity ?? 0) - (had?.quantity ?? 0)) * 1000) / 1000;
+    const { candidate } = (has ?? had)!;
+    if (diff > 0) adds.push({ ...candidate, quantity: diff });
+    else if (diff < 0) {
+      await subtractFromListTx(tx, householdId, {
+        foodId: candidate.foodId!,
+        quantity: -diff,
+        unit: candidate.unit,
+        recipeId: candidate.sourceRecipeId,
+      });
+    }
+  }
+  if (!wholeLines) {
+    await addCandidatesTx(tx, householdId, adds);
+    return;
+  }
+  // Whole lines: what left and what arrived, each counted, so two alike stay two.
+  const whole = (c: Candidate) => c.foodId === null || c.quantity === null;
+  const keyOf = (c: Candidate) =>
+    `${c.foodId ?? c.name}|${c.unit ?? ''}|${c.quantity ?? ''}|${c.sourceRecipeId}`;
+  const left = new Map<string, Candidate[]>();
+  for (const c of before.filter(whole)) left.set(keyOf(c), [...(left.get(keyOf(c)) ?? []), c]);
+  for (const c of after.filter(whole)) {
+    const same = left.get(keyOf(c));
+    if (same && same.length > 0) same.pop();
+    else adds.push(c);
+  }
+  for (const gone of [...left.values()].flat()) await removeWholeLineTx(tx, householdId, gone);
+  await addCandidatesTx(tx, householdId, adds);
+}
+
+// Remove one unchecked recipe row a whole-line candidate put on the list, if one is still there.
+async function removeWholeLineTx(tx: Tx, householdId: string, c: Candidate): Promise<void> {
+  const [row] = await tx
+    .select({ id: shoppingListItem.id })
+    .from(shoppingListItem)
+    .where(
+      and(
+        eq(shoppingListItem.householdId, householdId),
+        eq(shoppingListItem.source, 'recipe'),
+        eq(shoppingListItem.checked, false),
+        eq(shoppingListItem.sourceRecipeId, c.sourceRecipeId),
+        c.foodId === null
+          ? and(isNull(shoppingListItem.foodId), eq(shoppingListItem.name, c.name))
+          : eq(shoppingListItem.foodId, c.foodId),
+        c.quantity === null
+          ? isNull(shoppingListItem.quantity)
+          : eq(shoppingListItem.quantity, String(c.quantity)),
+      ),
+    )
+    .limit(1);
+  if (row) {
+    await tx
+      .delete(shoppingListItem)
+      .where(and(eq(shoppingListItem.householdId, householdId), eq(shoppingListItem.id, row.id)));
+  }
 }
 
 // After a planned meal's servings change, bring the list in step (#12, D61). On 'update', the
@@ -408,32 +539,10 @@ export async function syncListServings(
     }
 
     if (choice === 'update') {
-      const before = await recipeListCandidates(
-        tx,
-        householdId,
-        entry.recipeId,
-        entry.listServings,
-      );
-      const after = await recipeListCandidates(tx, householdId, entry.recipeId, entry.servings);
-      const was = totals(before ?? []);
-      const now = totals(after ?? []);
-      const adds: Candidate[] = [];
-      for (const key of new Set([...was.keys(), ...now.keys()])) {
-        const had = was.get(key);
-        const has = now.get(key);
-        const diff = Math.round(((has?.quantity ?? 0) - (had?.quantity ?? 0)) * 1000) / 1000;
-        const { candidate } = (has ?? had)!;
-        if (diff > 0) adds.push({ ...candidate, quantity: diff });
-        else if (diff < 0) {
-          await subtractFromListTx(tx, householdId, {
-            foodId: candidate.foodId!,
-            quantity: -diff,
-            unit: candidate.unit,
-            recipeId: candidate.sourceRecipeId,
-          });
-        }
-      }
-      await addCandidatesTx(tx, householdId, adds);
+      const meal = { id, recipeId: entry.recipeId };
+      const before = await entryListCandidates(tx, householdId, meal, entry.listServings);
+      const after = await entryListCandidates(tx, householdId, meal, entry.servings);
+      await applyListDiffTx(tx, householdId, before ?? [], after ?? [], { wholeLines: false });
     }
 
     await tx

@@ -45,6 +45,8 @@ type Item = {
   shares?: Array<{ recipeId: string; title: string; quantity: number | null; unit: string | null }>;
   // Allergens to read this food's label for (D80); missing on a list kept from before.
   labelChecks?: string[];
+  // What a planned meal's swap says about the line (D81); missing on a list kept from before.
+  swapNotes?: string[];
 };
 
 /** "Check label: corn, milk", or null when nothing is marked. */
@@ -220,6 +222,7 @@ export function ShoppingList() {
         shares: [],
         // Said at once, offline too, from the household's marks the list last loaded (D80).
         labelChecks: labelsForTypedLine(text, data.labelMarks ?? []),
+        swapNotes: [],
         position: Number.MAX_SAFE_INTEGER,
       },
     ]),
@@ -295,6 +298,7 @@ export function ShoppingList() {
           shares: [],
           // The food's marks from the list last loaded, until the server answers (D80).
           labelChecks: labelsForFood(foodId, data.labelMarks ?? []),
+          swapNotes: [],
           position: Number.MAX_SAFE_INTEGER,
         },
       ],
@@ -459,7 +463,7 @@ export function ShoppingList() {
             items: items.map((item) => ({
               id: item.id,
               name: item.name,
-              note: item.note,
+              note: [item.note, ...(item.swapNotes ?? [])].filter(Boolean).join('; ') || null,
               labelCheck: labelCheckText(item.labelChecks),
               amount: shownAmount(item),
             })),
@@ -704,6 +708,15 @@ function ItemRow({
           <span className={styles.itemText}>
             <span className={styles.name}>{item.name}</span>
             {item.note && <span className={styles.note}>{item.note}</span>}
+            {(item.swapNotes ?? []).map((n) => (
+              <span
+                key={n}
+                className={n.startsWith('pick a swap') ? styles.labelCheck : styles.note}
+              >
+                {n.startsWith('pick a swap') && <span aria-hidden="true">⚠ </span>}
+                {n}
+              </span>
+            ))}
             {labelCheckText(item.labelChecks) && (
               <span className={styles.labelCheck}>
                 <span aria-hidden="true">⚠ </span>

@@ -12,12 +12,14 @@ import {
   quantityToBuy,
   type ScalingMode,
 } from '@hearth/shared';
-import type { BuyUnit, LabelMark, ListAmount } from '@hearth/shared';
+import { normalizeFoodName, type BuyUnit, type LabelMark, type ListAmount } from '@hearth/shared';
 import {
   foodLabelCheck,
   shoppingList,
   shoppingListItem,
   shoppingListItemSource,
+  planEntrySwap,
+  mealPlanEntry,
   recipe,
   recipeIngredient,
   food,
@@ -56,6 +58,10 @@ export interface ShoppingItem {
   // Filled when the list loads (`loadActiveList`); an item a mutation returns carries none, so
   // read the list again rather than trusting it.
   labelChecks: string[];
+  // What a planned meal's swap says about this line (D81): "instead of cornstarch" on the
+  // substitute, "pick a swap for cornstarch" on an original still to swap. Worked out when the
+  // list loads, from the swaps of meals on the list; an item a mutation returns carries none.
+  swapNotes: string[];
 }
 
 export interface ItemShare {
@@ -117,6 +123,7 @@ function toItem(
     buyUnit,
     shares: [],
     labelChecks: [],
+    swapNotes: [],
   };
 }
 
@@ -150,6 +157,7 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       buyUnit: food.buyUnit,
       buyUnitSize: food.buyUnitSize,
       buyUnitOf: food.buyUnitOf,
+      normalizedName: food.normalizedName,
     })
     .from(shoppingListItem)
     .leftJoin(food, eq(food.id, shoppingListItem.foodId))
@@ -172,10 +180,12 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
     householdId,
     rows.flatMap((r) => (r.item.foodId ? [r.item.foodId] : [])),
   );
+  const notes = await swapNotesTx(tx, householdId);
   const items = rows.map((r) => ({
     ...toItem(r.item, toBuyUnit(r.buyUnit, r.buyUnitSize, r.buyUnitOf)),
     shares: shares.get(r.item.id) ?? [],
     labelChecks: r.item.foodId ? (checks.get(r.item.foodId) ?? []).map((c) => c.label) : [],
+    swapNotes: notes(r.item, r.normalizedName, shares.get(r.item.id) ?? []),
   }));
   const waiting = new Set(items.filter((i) => !i.checked && i.foodId).map((i) => i.foodId));
   const marked = await tx
@@ -214,6 +224,96 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       normalizedName: f.normalizedName,
       labels: (labelChecksByFood.get(f.foodId) ?? []).map((c) => c.label),
     })),
+  };
+}
+
+/** How long after Build puts a meal on the list its swaps still speak for it (D81). */
+const SWAP_NOTE_DAYS = 14;
+
+/**
+ * The swaps of planned meals on the list, as a function from a list line to what they say about
+ * it (D81). A meal counts once built, while its day has not passed or within two weeks of the
+ * build. A swap speaks only to lines that still hold a share from its recipe (D63), so a line
+ * typed by hand never carries it, and an original the list could not take off says so:
+ * - the substitute's line (the substitute's food) says "instead of cornstarch";
+ * - an original's line (its food, or its text when it has none) says "pick a swap for
+ *   cornstarch" while none is picked, or "swapped for arrowroot" when some of it is still there.
+ * Read at load, so a merge, an edit or two meals sharing a line can never lose or strand a note.
+ */
+async function swapNotesTx(
+  tx: Tx,
+  householdId: string,
+): Promise<
+  (
+    item: { foodId: string | null; name: string },
+    normalized: string | null,
+    shares: readonly ItemShare[],
+  ) => string[]
+> {
+  const window = and(
+    eq(mealPlanEntry.householdId, householdId),
+    isNotNull(mealPlanEntry.addedToListAt),
+    or(
+      sql`${mealPlanEntry.planDate} >= current_date - 1`,
+      sql`${mealPlanEntry.addedToListAt} >= now() - make_interval(days => ${SWAP_NOTE_DAYS}::int)`,
+    ),
+  );
+  // Meals on the list, by recipe: a share another meal of the recipe still needs is not left over.
+  const onList = await tx
+    .select({ id: mealPlanEntry.id, recipeId: mealPlanEntry.recipeId })
+    .from(mealPlanEntry)
+    .where(window);
+  const rows = await tx
+    .select({
+      entryId: planEntrySwap.entryId,
+      ingredientId: planEntrySwap.ingredientId,
+      substitute: planEntrySwap.substitute,
+      rawText: recipeIngredient.rawText,
+      recipeId: recipeIngredient.recipeId,
+      foodId: recipeIngredient.foodId,
+      foodName: food.name,
+    })
+    .from(planEntrySwap)
+    .innerJoin(mealPlanEntry, eq(mealPlanEntry.id, planEntrySwap.entryId))
+    .innerJoin(recipeIngredient, eq(recipeIngredient.id, planEntrySwap.ingredientId))
+    .leftJoin(food, eq(food.id, recipeIngredient.foodId))
+    .where(and(eq(planEntrySwap.householdId, householdId), window));
+  const substituted = new Set(
+    rows.filter((r) => r.substitute !== null).map((r) => `${r.entryId}|${r.ingredientId}`),
+  );
+  const swaps = rows.map((r) => ({
+    // Another meal of this recipe on the list uses the original as written.
+    othersNeedIt: onList.some(
+      (e) =>
+        e.recipeId === r.recipeId &&
+        e.id !== r.entryId &&
+        !substituted.has(`${e.id}|${r.ingredientId}`),
+    ),
+    original: r.foodName ?? r.rawText,
+    rawText: r.rawText,
+    recipeId: r.recipeId,
+    foodId: r.foodId,
+    substitute: r.substitute,
+    substituteName:
+      r.substitute === null
+        ? null
+        : normalizeFoodName(parseIngredientLine(r.substitute).foodName || r.substitute),
+  }));
+  return (item, normalized, shares) => {
+    const out: string[] = [];
+    const add = (note: string) => {
+      if (!out.includes(note)) out.push(note);
+    };
+    for (const s of swaps) {
+      if (!shares.some((share) => share.recipeId === s.recipeId)) continue;
+      const isOriginal = s.foodId !== null ? item.foodId === s.foodId : item.name === s.rawText;
+      if (isOriginal && s.substitute === null) add(`pick a swap for ${s.original}`);
+      else if (isOriginal && !s.othersNeedIt) add(`swapped for ${s.substitute}`);
+      if (s.substituteName !== null && normalized !== null && normalized === s.substituteName) {
+        add(`instead of ${s.original}`);
+      }
+    }
+    return out;
   };
 }
 
@@ -288,9 +388,16 @@ export interface Candidate {
   name: string;
   quantity: number | null;
   unit: string | null;
-  // No note: "peeled and cut in half" is how to prepare it, not what to buy (D77).
+  // No note: "peeled and cut in half" is how to prepare it, not what to buy (D77). A swap's
+  // "instead of" is worked out when the list loads (D81), not written here.
   department: string | null;
   sourceRecipeId: string;
+}
+
+/** A planned meal's swap, ready to apply to its recipe line (D81). */
+export interface ResolvedSwap {
+  // The food to buy instead; null while no substitute is picked (the original is bought).
+  food: { id: string; name: string; department: string | null; alwaysHave: boolean } | null;
 }
 
 // Add a recipe's ingredients to the active list, scaled from the recipe's own
@@ -339,6 +446,7 @@ async function recipeCandidates(
   servingsFor: (base: number) => number,
   expanding: ReadonlySet<string>,
   budget: { left: number },
+  swaps: ReadonlyMap<string, ResolvedSwap> = new Map(),
 ): Promise<Candidate[] | null> {
   const [recipeRow] = await tx
     .select({ id: recipe.id, servings: recipe.servings })
@@ -348,6 +456,7 @@ async function recipeCandidates(
 
   const ingredients = await tx
     .select({
+      id: recipeIngredient.id,
       foodId: recipeIngredient.foodId,
       quantity: recipeIngredient.quantity,
       quantityHigh: recipeIngredient.quantityHigh,
@@ -375,6 +484,23 @@ async function recipeCandidates(
     );
     const mode = ing.scalingMode as ScalingMode;
 
+    // A swap on this meal (D81): buy the substitute in the same amount. With none picked yet the
+    // original is bought as it is; the list flags it when it loads. Never-bought substitutes
+    // (water) and ones always on hand stay off the list, as any line would.
+    const swap = swaps.get(ing.id);
+    if (swap?.food) {
+      if (swap.food.alwaysHave || isNeverBought(swap.food.name)) continue;
+      candidates.push({
+        foodId: swap.food.id,
+        name: swap.food.name,
+        quantity: scale({ quantity, mode }, servingsChange),
+        unit: ing.unit,
+        department: swap.food.department,
+        sourceRecipeId: recipeRow.id,
+      });
+      continue;
+    }
+
     const linked = ing.linkedRecipeId;
     if (linked !== null && !path.has(linked) && path.size <= MAX_LINK_DEPTH && budget.left > 0) {
       budget.left--;
@@ -387,6 +513,7 @@ async function recipeCandidates(
         (base) => base * batches,
         path,
         budget,
+        swaps,
       );
       if (expanded) {
         candidates.push(...expanded);
@@ -437,10 +564,61 @@ export async function recipeListCandidates(
   householdId: string,
   recipeId: string,
   servings: number,
+  swaps: ReadonlyMap<string, ResolvedSwap> = new Map(),
 ): Promise<Candidate[] | null> {
-  return recipeCandidates(tx, householdId, recipeId, () => servings, new Set(), {
-    left: MAX_EXPANSIONS,
-  });
+  return recipeCandidates(
+    tx,
+    householdId,
+    recipeId,
+    () => servings,
+    new Set(),
+    { left: MAX_EXPANSIONS },
+    swaps,
+  );
+}
+
+/**
+ * A planned meal's swaps (D81), each with the food to buy (found or made from the typed name)
+ * and the note its list line carries. `override` stands in for the stored swaps, to price a
+ * change before it is saved.
+ */
+export async function entrySwapsTx(
+  tx: Tx,
+  householdId: string,
+  entryId: string,
+  override?: ReadonlyArray<{ ingredientId: string; substitute: string | null }>,
+): Promise<Map<string, ResolvedSwap>> {
+  const stored =
+    override ??
+    (await tx
+      .select({ ingredientId: planEntrySwap.ingredientId, substitute: planEntrySwap.substitute })
+      .from(planEntrySwap)
+      .where(and(eq(planEntrySwap.householdId, householdId), eq(planEntrySwap.entryId, entryId))));
+  const out = new Map<string, ResolvedSwap>();
+  for (const swap of stored) {
+    if (swap.substitute === null) {
+      out.set(swap.ingredientId, { food: null });
+      continue;
+    }
+    const parsed = parseIngredientLine(swap.substitute).foodName || swap.substitute;
+    const row = await findOrCreateFood(tx, householdId, parsed);
+    out.set(swap.ingredientId, {
+      food: { id: row.id, name: row.name, department: row.department, alwaysHave: row.alwaysHave },
+    });
+  }
+  return out;
+}
+
+/** A planned meal's list candidates at `servings`, its swaps applied (D81). */
+export async function entryListCandidates(
+  tx: Tx,
+  householdId: string,
+  entry: { id: string; recipeId: string },
+  servings: number,
+  override?: ReadonlyArray<{ ingredientId: string; substitute: string | null }>,
+): Promise<Candidate[] | null> {
+  const swaps = await entrySwapsTx(tx, householdId, entry.id, override);
+  return recipeListCandidates(tx, householdId, entry.recipeId, servings, swaps);
 }
 
 // Put candidates on the active list, each merged into a matching item or added as its own row.

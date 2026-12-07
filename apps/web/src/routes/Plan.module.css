@@ -556,3 +556,82 @@
   height: 22px;
   flex: none;
 }
+
+/* Swaps on a meal (D81). */
+.swapList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+}
+
+.swapPending {
+  font-weight: 700;
+  color: var(--color-flag-text);
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.swapLines {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.swapLine {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.swapOriginal {
+  margin: 0;
+  font-weight: 700;
+}
+
+.swapWhy {
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.swapNow {
+  margin: 0;
+}
+
+.swapWarn {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-weight: 700;
+  background: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.swapChoices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.swapOther {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.swapOther input {
+  flex: 1;
+  min-height: 40px;
+  font: inherit;
+}

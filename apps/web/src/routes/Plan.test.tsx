@@ -17,6 +17,8 @@ vi.mock('../lib/trpc', () => ({
       syncListServings: { useMutation: vi.fn() },
       setAllergensChecked: { useMutation: vi.fn() },
       replaceRecipe: { useMutation: vi.fn() },
+      swapLines: { useQuery: vi.fn() },
+      setSwap: { useMutation: vi.fn() },
     },
     allergen: {
       allergenFreeRecipes: { useQuery: vi.fn() },
@@ -49,6 +51,8 @@ const useFree = trpc.allergen.allergenFreeRecipes.useQuery as unknown as Mock;
 const useReplace = trpc.plan.replaceRecipe.useMutation as unknown as Mock;
 const useLabelFoods = trpc.allergen.labelFoods.useQuery as unknown as Mock;
 const useSetLabel = trpc.allergen.setLabelCheck.useMutation as unknown as Mock;
+const useSwapLines = trpc.plan.swapLines.useQuery as unknown as Mock;
+const useSetSwap = trpc.plan.setSwap.useMutation as unknown as Mock;
 const useRecipes = trpc.recipe.list.useQuery as unknown as Mock;
 const useUtils = trpc.useUtils as unknown as Mock;
 const useList = trpc.shoppingList.get.useQuery as unknown as Mock;
@@ -124,6 +128,8 @@ beforeEach(() => {
   useReplace.mockReturnValue({ mutate: replaceMutate, isPending: false, isError: false });
   useLabelFoods.mockReturnValue({ data: undefined, isLoading: true, isError: false });
   useSetLabel.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false });
+  useSwapLines.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+  useSetSwap.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false });
   useAdd.mockReturnValue({ mutate: addMutate, isPending: false, isError: false });
   useUpdate.mockReturnValue({ mutate: updateMutate, isPending: false });
   useRemove.mockReturnValue({ mutate: removeMutate, isPending: false });
@@ -459,6 +465,103 @@ describe('Plan', () => {
     expect(sheet).toHaveTextContent('a splash of mystery syrup');
     // An allergen Hearth cannot look for is named, never left to read as none.
     expect(within(sheet).getByRole('alert')).toHaveTextContent('can’t look for nightshade');
+  });
+
+  it('swaps an ingredient on the meal from the warning (D81)', () => {
+    mockWeek([
+      entry({
+        allergens: [{ label: 'Corn', level: 'avoid', words: ['cornstarch'] }],
+        allergenKey: 'k1',
+        swaps: [{ ingredientId: 'i2', original: '1 tsp baking powder', substitute: null }],
+      }),
+    ]);
+    const swap = vi.fn();
+    useSetSwap.mockReturnValue({ mutate: swap, isPending: false, isError: false });
+    useSwapLines.mockReturnValue({
+      data: {
+        lines: [
+          {
+            ingredientId: 'i1',
+            rawText: '2 tbsp cornstarch',
+            allergens: [{ label: 'Corn', level: 'avoid' }],
+            suggestions: ['arrowroot', 'tapioca starch'],
+          },
+          {
+            ingredientId: 'i3',
+            rawText: '1 cup corn syrup',
+            allergens: [{ label: 'Corn', level: 'avoid' }],
+            swap: { substitute: 'corn honey', substituteAllergens: ['Corn'] },
+            suggestions: ['maple syrup'],
+          },
+        ],
+        unchecked: [],
+      },
+      isLoading: false,
+      isError: false,
+    });
+    useUtils.mockReturnValue({
+      plan: {
+        week: { invalidate: vi.fn() },
+        toBuild: { invalidate: vi.fn() },
+        swapLines: { invalidate: vi.fn() },
+      },
+      shoppingList: { get: { invalidate: vi.fn() } },
+    });
+    // The server answers: only the line being saved waited for it.
+    const settle = () =>
+      act(() => {
+        const opts = useSetSwap.mock.calls.at(-1)![0] as {
+          onSettled: (data: unknown, err: unknown, input: unknown) => unknown;
+        };
+        void opts.onSettled(undefined, null, swap.mock.calls.at(-1)![0]);
+      });
+    renderPlan();
+    // The card names a swap still to pick.
+    expect(screen.getByText('Pick a swap:')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Swap an ingredient in Tomato Soup' }));
+    const sheet = screen.getByRole('dialog', { name: 'Swap an ingredient: Tomato Soup' });
+    expect(useSwapLines).toHaveBeenCalledWith({ entryId: 'e1' });
+
+    fireEvent.click(
+      within(sheet).getByRole('button', { name: 'Use arrowroot instead of 2 tbsp cornstarch' }),
+    );
+    expect(swap).toHaveBeenLastCalledWith({
+      entryId: 'e1',
+      ingredientId: 'i1',
+      change: { substitute: 'arrowroot' },
+    });
+    settle();
+    fireEvent.click(
+      within(sheet).getByRole('button', {
+        name: 'Not sure yet what to use instead of 2 tbsp cornstarch',
+      }),
+    );
+    expect(swap).toHaveBeenLastCalledWith({
+      entryId: 'e1',
+      ingredientId: 'i1',
+      change: { substitute: null },
+    });
+    settle();
+    fireEvent.change(within(sheet).getByLabelText('Something else instead of 2 tbsp cornstarch'), {
+      target: { value: ' potato starch ' },
+    });
+    fireEvent.click(within(sheet).getAllByRole('button', { name: 'Use this' })[0]!);
+    expect(swap).toHaveBeenLastCalledWith({
+      entryId: 'e1',
+      ingredientId: 'i1',
+      change: { substitute: 'potato starch' },
+    });
+
+    // A substitute that names an allergen says so, and can be taken off.
+    expect(within(sheet).getByRole('alert')).toHaveTextContent('corn honey names corn too');
+    fireEvent.click(
+      within(sheet).getByRole('button', { name: 'Take the swap off 1 cup corn syrup' }),
+    );
+    expect(swap).toHaveBeenLastCalledWith({
+      entryId: 'e1',
+      ingredientId: 'i3',
+      change: { clear: true },
+    });
   });
 
   it('says why nothing is offered when an allergy cannot be checked', () => {
