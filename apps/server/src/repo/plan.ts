@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { and, asc, eq, gte, isNull, lt, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { addDays, DAYS_PER_WEEK, weekStartFor } from '@hearth/shared';
@@ -30,6 +31,37 @@ export interface PlanEntry {
   recipe: { id: string; slug: string; title: string; servings: number };
   // The household allergens found in the recipe, linked recipes followed (D66); a warning.
   allergens: AllergenHit[];
+  // Names this warning as it stands; null when there is none. "I've checked" sends it back.
+  allergenKey: string | null;
+  // The cook said "I've checked" to this very warning: the planner folds it, never hides it.
+  allergensChecked: boolean;
+}
+
+/**
+ * A plan entry's allergen warning, named so that any change the cook should look at again gives
+ * another name: the recipe (and its last edit), the day and meal it is planned for, and every
+ * allergen found with its level and words. Servings are left out: they change how much, not
+ * what. Null when nothing warns.
+ */
+export function allergenKey(
+  entry: { recipeId: string; recipeUpdatedAt: Date; date: string; meal: string },
+  hits: readonly AllergenHit[],
+): string | null {
+  if (hits.length === 0) return null;
+  const named = hits
+    .map((h) => [h.label, h.level, h.unchecked ? 1 : 0, [...h.words].sort()] as const)
+    .sort((x, y) => (x[0] === y[0] ? x[2] - y[2] : x[0] < y[0] ? -1 : 1));
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        entry.recipeId,
+        entry.recipeUpdatedAt.toISOString(),
+        entry.date,
+        entry.meal,
+        named,
+      ]),
+    )
+    .digest('base64url');
 }
 
 export interface PlanWeek {
@@ -49,6 +81,8 @@ export interface EntryPatch {
   date?: string;
   meal?: MealType;
   servings?: number;
+  // Another recipe in the same place ("Pick another recipe", D66). It is not on the list yet.
+  recipeId?: string;
 }
 
 // Defaults for a household with no settings row (D45).
@@ -73,7 +107,9 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
       servings: mealPlanEntry.servings,
       addedToListAt: mealPlanEntry.addedToListAt,
       listServings: mealPlanEntry.listServings,
+      checkedKey: mealPlanEntry.allergensCheckedKey,
       recipeId: recipe.id,
+      recipeUpdatedAt: recipe.updatedAt,
       slug: recipe.slug,
       title: recipe.title,
       recipeServings: recipe.servings,
@@ -98,8 +134,10 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
     householdId,
     rows.map((r) => r.recipeId),
   );
-  return rows.map(
-    (r): PlanEntry => ({
+  return rows.map((r): PlanEntry => {
+    const hits = allergens.get(r.recipeId) ?? [];
+    const key = allergenKey(r, hits);
+    return {
       id: r.id,
       date: r.date,
       meal: r.meal,
@@ -107,9 +145,11 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
       onList: r.addedToListAt !== null,
       listServings: r.listServings,
       recipe: { id: r.recipeId, slug: r.slug, title: r.title, servings: r.recipeServings },
-      allergens: allergens.get(r.recipeId) ?? [],
-    }),
-  );
+      allergens: hits,
+      allergenKey: key,
+      allergensChecked: key !== null && r.checkedKey === key,
+    };
+  });
 }
 
 async function oneEntryTx(tx: Tx, householdId: string, id: string): Promise<PlanEntry | null> {
@@ -179,6 +219,19 @@ export async function updateEntry(
     if (patch.date !== undefined) set.planDate = patch.date;
     if (patch.meal !== undefined) set.meal = patch.meal;
     if (patch.servings !== undefined) set.servings = patch.servings;
+    if (patch.recipeId !== undefined) {
+      const [found] = await tx
+        .select({ id: recipe.id })
+        .from(recipe)
+        .where(and(eq(recipe.householdId, householdId), eq(recipe.id, patch.recipeId)));
+      if (!found) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
+      // The new recipe's groceries are not on the list: the next build adds them. What the old
+      // one put on the list stays, since some of it may already be bought.
+      set.recipeId = patch.recipeId;
+      set.addedToListAt = null;
+      set.listServings = null;
+      set.allergensCheckedKey = null;
+    }
     if (Object.keys(set).length > 0) {
       await tx
         .update(mealPlanEntry)
@@ -186,6 +239,36 @@ export async function updateEntry(
         .where(and(eq(mealPlanEntry.householdId, householdId), eq(mealPlanEntry.id, id)));
     }
     return oneEntryTx(tx, householdId, id);
+  });
+}
+
+/**
+ * "I've checked" on a planned meal's allergen warning (D66), or undo it with null. The key is the
+ * one the cook was shown: if the warning has changed since, it is refused (CONFLICT) so a tap
+ * never folds a warning nobody has read. Null when there is no such entry.
+ */
+export async function setAllergensChecked(
+  householdId: string,
+  id: string,
+  key: string | null,
+): Promise<PlanEntry | null> {
+  return withHousehold(householdId, async (tx) => {
+    const [locked] = await tx
+      .select({ id: mealPlanEntry.id })
+      .from(mealPlanEntry)
+      .where(and(eq(mealPlanEntry.householdId, householdId), eq(mealPlanEntry.id, id)))
+      .for('update');
+    if (!locked) return null;
+    const entry = await oneEntryTx(tx, householdId, id);
+    if (!entry) return null;
+    if (key !== null && entry.allergenKey !== key) {
+      throw new TRPCError({ code: 'CONFLICT', message: 'The allergen warning has changed' });
+    }
+    await tx
+      .update(mealPlanEntry)
+      .set({ allergensCheckedKey: key })
+      .where(and(eq(mealPlanEntry.householdId, householdId), eq(mealPlanEntry.id, id)));
+    return { ...entry, allergensChecked: key !== null };
   });
 }
 

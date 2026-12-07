@@ -271,6 +271,27 @@
 
 .entryAllergens {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.allergenMoves {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+/* A warning the cook has checked: folded to one line that still names the allergens. */
+.checkedLine {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  text-align: left;
 }
 
 .entryMain {

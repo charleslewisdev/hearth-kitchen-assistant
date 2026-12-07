@@ -24,12 +24,17 @@ export const planRouter = router({
         date: isoDate.optional(),
         meal: meal.optional(),
         servings: servings.optional(),
+        recipeId: z.string().uuid().optional(),
       }),
     )
     .mutation(({ ctx, input }) => {
       const { id, ...patch } = input;
       return plan.updateEntry(ctx.householdId, id, patch);
     }),
+  // "I've checked" on a meal's allergen warning, with the key it was shown; null undoes it (D66).
+  setAllergensChecked: protectedProcedure
+    .input(z.object({ id: z.string().uuid(), key: z.string().min(1).max(64).nullable() }))
+    .mutation(({ ctx, input }) => plan.setAllergensChecked(ctx.householdId, input.id, input.key)),
   remove: protectedProcedure
     .input(z.object({ id: z.string().uuid() }))
     .mutation(({ ctx, input }) => plan.removeEntry(ctx.householdId, input.id)),

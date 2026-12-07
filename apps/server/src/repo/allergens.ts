@@ -242,14 +242,53 @@ function mergeHits(lists: ReadonlyArray<readonly AllergenHit[]>): AllergenHit[] 
  * recipe already being read up the chain (a loop) adds nothing more. Each recipe costs one query
  * however many lines link it, so there is no budget to run out and no line left unread.
  */
+interface LineRow {
+  id: string;
+  rawText: string;
+  note: string | null;
+  linkedRecipeId: string | null;
+  foodName: string | null;
+}
+
 class AllergenReader {
   private readonly lines = new Map<string, LineAllergens[]>();
+  // Every line of the household, by recipe, once `prefetchAll` has read them in one query.
+  private all: Map<string, LineRow[]> | null = null;
 
   constructor(
     private readonly tx: Tx,
     private readonly householdId: string,
     private readonly allergens: readonly AllergenToFind[],
   ) {}
+
+  /** Read every line of the household at once, for a question about the whole library. */
+  async prefetchAll(): Promise<void> {
+    const rows = await this.lineQuery()
+      .where(eq(recipeIngredient.householdId, this.householdId))
+      .orderBy(asc(recipeIngredient.recipeId), asc(recipeIngredient.position));
+    const all = new Map<string, LineRow[]>();
+    for (const { recipeId, ...row } of rows) {
+      const list = all.get(recipeId);
+      if (list) list.push(row);
+      else all.set(recipeId, [row]);
+    }
+    this.all = all;
+  }
+
+  private lineQuery() {
+    return this.tx
+      .select({
+        recipeId: recipeIngredient.recipeId,
+        id: recipeIngredient.id,
+        rawText: recipeIngredient.rawText,
+        note: recipeIngredient.note,
+        linkedRecipeId: recipeIngredient.linkedRecipeId,
+        foodName: food.name,
+      })
+      .from(recipeIngredient)
+      .leftJoin(food, eq(food.id, recipeIngredient.foodId))
+      .$dynamic();
+  }
 
   async recipeLines(recipeId: string): Promise<LineAllergens[]> {
     return (await this.read(recipeId, new Set())).lines;
@@ -270,23 +309,16 @@ class AllergenReader {
   ): Promise<{ lines: LineAllergens[]; cuts: Set<string> }> {
     const done = this.lines.get(recipeId);
     if (done) return { lines: done, cuts: new Set() };
-    const rows = await this.tx
-      .select({
-        id: recipeIngredient.id,
-        rawText: recipeIngredient.rawText,
-        note: recipeIngredient.note,
-        linkedRecipeId: recipeIngredient.linkedRecipeId,
-        foodName: food.name,
-      })
-      .from(recipeIngredient)
-      .leftJoin(food, eq(food.id, recipeIngredient.foodId))
-      .where(
-        and(
-          eq(recipeIngredient.householdId, this.householdId),
-          eq(recipeIngredient.recipeId, recipeId),
-        ),
-      )
-      .orderBy(asc(recipeIngredient.position));
+    const rows: LineRow[] = this.all
+      ? (this.all.get(recipeId) ?? [])
+      : await this.lineQuery()
+          .where(
+            and(
+              eq(recipeIngredient.householdId, this.householdId),
+              eq(recipeIngredient.recipeId, recipeId),
+            ),
+          )
+          .orderBy(asc(recipeIngredient.position));
     const next = new Set(path).add(recipeId);
     const lines: LineAllergens[] = [];
     const cuts = new Set<string>();
@@ -387,4 +419,27 @@ export async function recipesAllergensTx(
     out.set(id, [...(checkable.length > 0 ? await reader.recipeHits(id) : []), ...unchecked]);
   }
   return out;
+}
+
+/**
+ * The household's recipes that warn of any allergen at either level, or could not be checked:
+ * what "Pick another recipe" leaves out (D66). Every line is read in one query. With no
+ * allergens watched, none warn.
+ */
+export async function recipesWithAllergens(householdId: string): Promise<string[]> {
+  return withHousehold(householdId, async (tx) => {
+    const allergens = await householdAllergensTx(tx, householdId);
+    if (allergens.length === 0) return [];
+    const { checkable, unchecked } = splitCheckable(allergens);
+    const ids = (
+      await tx.select({ id: recipe.id }).from(recipe).where(eq(recipe.householdId, householdId))
+    ).map((r) => r.id);
+    // An allergen Hearth cannot check leaves no recipe it can call free of it.
+    if (unchecked.length > 0) return ids;
+    const reader = new AllergenReader(tx, householdId, checkable);
+    await reader.prefetchAll();
+    const out: string[] = [];
+    for (const id of ids) if ((await reader.recipeHits(id)).length > 0) out.push(id);
+    return out;
+  });
 }

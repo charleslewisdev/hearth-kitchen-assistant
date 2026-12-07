@@ -15,7 +15,9 @@ vi.mock('../lib/trpc', () => ({
       remove: { useMutation: vi.fn() },
       buildList: { useMutation: vi.fn() },
       syncListServings: { useMutation: vi.fn() },
+      setAllergensChecked: { useMutation: vi.fn() },
     },
+    allergen: { recipesWithAllergens: { useQuery: vi.fn() } },
     recipe: { list: { useQuery: vi.fn() } },
     shoppingList: { get: { useQuery: vi.fn() } },
     food: {
@@ -37,6 +39,8 @@ const useUpdate = trpc.plan.update.useMutation as unknown as Mock;
 const useRemove = trpc.plan.remove.useMutation as unknown as Mock;
 const useBuild = trpc.plan.buildList.useMutation as unknown as Mock;
 const useSync = trpc.plan.syncListServings.useMutation as unknown as Mock;
+const useChecked = trpc.plan.setAllergensChecked.useMutation as unknown as Mock;
+const useFlagged = trpc.allergen.recipesWithAllergens.useQuery as unknown as Mock;
 const useRecipes = trpc.recipe.list.useQuery as unknown as Mock;
 const useUtils = trpc.useUtils as unknown as Mock;
 const useList = trpc.shoppingList.get.useQuery as unknown as Mock;
@@ -48,6 +52,7 @@ let updateMutate: Mock;
 let removeMutate: Mock;
 let buildMutate: Mock;
 let syncMutate: Mock;
+let checkedMutate: Mock;
 
 const START = '2026-09-20';
 
@@ -80,6 +85,9 @@ beforeEach(() => {
   buildMutate = vi.fn();
   syncMutate = vi.fn();
   useSync.mockReturnValue({ mutate: syncMutate, isPending: false });
+  checkedMutate = vi.fn();
+  useChecked.mockReturnValue({ mutate: checkedMutate, isPending: false });
+  useFlagged.mockReturnValue({ data: undefined, isError: false });
   useAdd.mockReturnValue({ mutate: addMutate, isPending: false, isError: false });
   useUpdate.mockReturnValue({ mutate: updateMutate, isPending: false });
   useRemove.mockReturnValue({ mutate: removeMutate, isPending: false });
@@ -283,6 +291,87 @@ describe('Plan', () => {
     mockWeek([entry({ allergens: [{ label: 'Shellfish', level: 'avoid', words: ['shrimp'] }] })]);
     renderPlan();
     expect(screen.getByText('Contains shellfish (shrimp)')).toBeInTheDocument();
+  });
+
+  it('folds a checked warning to one line that still names it, and opens it on a tap', () => {
+    const hits = [{ label: 'Shellfish', level: 'avoid', words: ['shrimp'] }];
+    mockWeek([entry({ allergens: hits, allergenKey: 'k1', allergensChecked: false })]);
+    const view = renderPlan();
+    fireEvent.click(screen.getByRole('button', { name: 'I’ve checked Tomato Soup' }));
+    expect(checkedMutate).toHaveBeenCalledWith({ id: 'e1', key: 'k1' });
+
+    mockWeek([entry({ allergens: hits, allergenKey: 'k1', allergensChecked: true })]);
+    view.rerender(
+      <MemoryRouter>
+        <Plan />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText('Contains shellfish (shrimp)')).not.toBeInTheDocument();
+    const folded = screen.getByRole('button', { name: /Checked for shellfish in Tomato Soup/ });
+    expect(folded).toHaveTextContent('Checked for shellfish');
+    fireEvent.click(folded);
+    expect(screen.getByText('Contains shellfish (shrimp)')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Not checked yet: Tomato Soup' }));
+    expect(checkedMutate).toHaveBeenLastCalledWith({ id: 'e1', key: null });
+  });
+
+  it('offers no “I’ve checked” on a warning it cannot name, but still offers another recipe', () => {
+    mockWeek([entry({ allergens: [{ label: 'Shellfish', level: 'avoid', words: ['shrimp'] }] })]);
+    renderPlan();
+    expect(screen.queryByRole('button', { name: /I’ve checked/ })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Pick another recipe instead of Tomato Soup' }),
+    ).toBeInTheDocument();
+  });
+
+  it('picks another recipe from those with no allergens, and never from an unchecked list', () => {
+    mockWeek([
+      entry({
+        onList: true,
+        allergens: [{ label: 'Shellfish', level: 'avoid', words: ['shrimp'] }],
+        allergenKey: 'k1',
+      }),
+    ]);
+    useRecipes.mockReturnValue({
+      data: [
+        { id: 'r1', title: 'Tomato Soup', slug: 'soup', servings: 4 },
+        { id: 'r2', title: 'Pilaf', slug: 'pilaf', servings: 6 },
+        { id: 'r3', title: 'Shrimp Boil', slug: 'boil', servings: 4 },
+      ],
+      isLoading: false,
+    });
+    // Still checking: nothing offered.
+    const view = renderPlan();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Pick another recipe instead of Tomato Soup' }),
+    );
+    expect(screen.getByRole('dialog', { name: 'Instead of Tomato Soup' })).toHaveTextContent(
+      'Checking your recipes for allergies',
+    );
+    expect(screen.queryByText('Pilaf')).not.toBeInTheDocument();
+
+    // The check failed: still nothing offered.
+    useFlagged.mockReturnValue({ data: undefined, isError: true });
+    view.rerender(
+      <MemoryRouter>
+        <Plan />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t check your recipes');
+    expect(screen.queryByText('Pilaf')).not.toBeInTheDocument();
+
+    useFlagged.mockReturnValue({ data: ['r1', 'r3'], isError: false });
+    view.rerender(
+      <MemoryRouter>
+        <Plan />
+      </MemoryRouter>,
+    );
+    const sheet = screen.getByRole('dialog', { name: 'Instead of Tomato Soup' });
+    expect(within(sheet).queryByText('Shrimp Boil')).not.toBeInTheDocument();
+    fireEvent.click(within(sheet).getByText('Pilaf'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use this instead' }));
+    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', recipeId: 'r2', servings: 6 });
+    expect(addMutate).not.toHaveBeenCalled();
   });
 
   it('says when the meals to build are in another week than the one on screen', () => {
