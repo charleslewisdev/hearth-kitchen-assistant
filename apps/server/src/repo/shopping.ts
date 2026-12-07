@@ -86,6 +86,8 @@ export interface ListFood {
   foodId: string;
   name: string;
   department: string | null;
+  // Its usual store (D69), so a line added from here while offline lands in the right group.
+  storeId: string | null;
 }
 
 export interface ActiveList {
@@ -219,14 +221,16 @@ async function loadActiveList(tx: Tx, householdId: string): Promise<ActiveList> 
       department: food.department,
       alwaysHave: food.alwaysHave,
       needNext: food.needNext,
+      storeId: food.usualStoreId,
     })
     .from(food)
     .where(and(eq(food.householdId, householdId), or(food.alwaysHave, food.needNext)))
     .orderBy(asc(food.normalizedName), asc(food.id));
-  const plain = ({ foodId, name, department }: (typeof marked)[number]): ListFood => ({
+  const plain = ({ foodId, name, department, storeId }: (typeof marked)[number]): ListFood => ({
     foodId,
     name,
     department,
+    storeId,
   });
   const labelled = await tx
     .selectDistinct({ foodId: food.id, normalizedName: food.normalizedName })

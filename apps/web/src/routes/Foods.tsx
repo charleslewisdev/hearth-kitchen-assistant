@@ -9,7 +9,7 @@ import {
   unitLabel,
   type BuyUnit,
 } from '@hearth/shared';
-import { FOOD_NAME_TAKEN_MESSAGE } from '@hearth/server/src/messages';
+import { FOOD_NAME_TAKEN_MESSAGE, STORE_NAME_TAKEN_MESSAGE } from '@hearth/server/src/messages';
 import { trpc } from '../lib/trpc';
 import styles from './Foods.module.css';
 import { useDocumentTitle } from '../lib/useDocumentTitle';
@@ -743,10 +743,23 @@ function Stores() {
   const add = trpc.store.add.useMutation({ onSettled: refresh });
   const move = trpc.store.move.useMutation({ onSettled: refresh });
   const remove = trpc.store.remove.useMutation({ onSettled: refresh });
+  const rename = trpc.store.rename.useMutation({ onSettled: refresh });
   const [name, setName] = useState('');
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const all = stores.data ?? [];
-  const taken = all.some((s) => s.name.toLowerCase() === name.trim().toLowerCase());
+  // As the server cleans a name: trimmed, runs of spaces as one, case aside.
+  const key = (n: string) =>
+    n
+      .trim()
+      .split(' ')
+      .filter((w) => w !== '')
+      .join(' ')
+      .toLowerCase();
+  const taken = all.some((s) => key(s.name) === key(name));
+  const clash = [add.error, rename.error].some(
+    (e) => (e as { message?: string } | null)?.message === STORE_NAME_TAKEN_MESSAGE,
+  );
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -768,7 +781,56 @@ function Stores() {
         <ol className={styles.brandList}>
           {all.map((st, i) => (
             <li key={st.id}>
-              <span className={styles.brandName}>{st.name}</span>
+              {renaming?.id === st.id ? (
+                <form
+                  className={styles.editRow}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const value = renaming.name.trim();
+                    if (!value) return;
+                    rename.mutate(
+                      { id: st.id, name: value },
+                      { onSuccess: () => setRenaming(null) },
+                    );
+                  }}
+                >
+                  <label className={styles.editLabel}>
+                    New name for {st.name}
+                    <input
+                      value={renaming.name}
+                      maxLength={40}
+                      autoFocus
+                      onChange={(e) => setRenaming({ id: st.id, name: e.target.value })}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    className={styles.button}
+                    disabled={!renaming.name.trim() || rename.isPending}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.textButton}
+                    onClick={() => setRenaming(null)}
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <>
+                  <span className={styles.brandName}>{st.name}</span>
+                  <button
+                    type="button"
+                    className={styles.textButton}
+                    onClick={() => setRenaming({ id: st.id, name: st.name })}
+                    aria-label={`Rename ${st.name}`}
+                  >
+                    Rename
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className={styles.textButton}
@@ -844,12 +906,12 @@ function Stores() {
           Add store
         </button>
       </form>
-      {taken && name.trim() && (
+      {((taken && name.trim()) || clash) && (
         <p className={styles.status} role="status">
-          You already have a store by that name.
+          {STORE_NAME_TAKEN_MESSAGE}.
         </p>
       )}
-      {(add.isError || move.isError || remove.isError) && (
+      {!clash && (add.isError || move.isError || remove.isError || rename.isError) && (
         <p className={styles.error} role="alert">
           Couldn’t save that. Please try again.
         </p>
@@ -900,7 +962,10 @@ function StoreBrandEditor({ food, onChange }: { food: Food; onChange: () => void
             maxLength={60}
             autoComplete="off"
             autoCapitalize="words"
-            onChange={(e) => setBrandText(e.target.value)}
+            onChange={(e) => {
+              setBrandText(e.target.value);
+              if (!e.target.value.trim()) setOnly(false);
+            }}
           />
         </label>
         <label className={styles.alwaysHave}>

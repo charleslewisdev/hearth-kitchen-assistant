@@ -31,6 +31,7 @@ vi.mock('../lib/trpc', () => ({
       list: { useQuery: vi.fn(() => ({ data: [] })) },
       add: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       move: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
+      rename: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
       remove: { useMutation: vi.fn(() => ({ mutate: vi.fn(), isPending: false })) },
     },
   },
@@ -152,6 +153,24 @@ describe('Foods', () => {
     fireEvent.change(screen.getByLabelText('Add a store'), { target: { value: 'Corner Shop' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add store' }));
     expect(add).toHaveBeenCalledWith({ name: 'Corner Shop' }, expect.anything());
+    // Runs of spaces count as one, as the server counts them.
+    fireEvent.change(screen.getByLabelText('Add a store'), { target: { value: 'Big   Box' } });
+    expect(screen.getByRole('button', { name: 'Add store' })).toBeDisabled();
+  });
+
+  it('renames a store in place', () => {
+    const rename = vi.fn();
+    (trpc.store.list.useQuery as unknown as Mock).mockReturnValue({
+      data: [{ id: 's1', name: 'Fresh Markt', position: 0 }],
+    });
+    (trpc.store.rename.useMutation as unknown as Mock).mockReturnValue({ mutate: rename });
+    render(<Foods />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Fresh Markt' }));
+    fireEvent.change(screen.getByLabelText('New name for Fresh Markt'), {
+      target: { value: 'Fresh Market' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(rename).toHaveBeenCalledWith({ id: 's1', name: 'Fresh Market' }, expect.anything());
   });
 
   it('sets a food’s usual store and brand (D69)', () => {

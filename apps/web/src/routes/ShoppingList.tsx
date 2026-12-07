@@ -274,15 +274,25 @@ export function ShoppingList() {
     ),
   );
   // Shows at once, offline too: a set value, so a replay lands the same (D59).
-  const setStore = trpc.shoppingList.setStore.useMutation(
-    optimistic<{ itemId: string; storeId: string | null }>((items, { itemId, storeId }) =>
+  const storeUpdates = optimistic<{ itemId: string; storeId: string | null }>(
+    (items, { itemId, storeId }) =>
       items.map((i) =>
         i.id === itemId
           ? { ...i, ownStoreId: storeId, storeId: storeId ?? i.foodStoreId ?? null }
           : i,
       ),
-    ),
   );
+  const setStore = trpc.shoppingList.setStore.useMutation({
+    ...storeUpdates,
+    onError: (err, input, context) => {
+      storeUpdates.onError(err, input, context);
+      // A store removed on another phone, or a dropped signal: say so, never just jump back.
+      setMoved(null);
+      setNotice('Couldn’t move that to another store. Please try again.');
+    },
+  });
+  // Where the last store pick sent a line, said politely: the line leaves the cook's view.
+  const [moved, setMoved] = useState<string | null>(null);
   const removeItem = trpc.shoppingList.removeItem.useMutation(
     optimistic<{ itemId: string }>((items, { itemId }) => items.filter((i) => i.id !== itemId)),
   );
@@ -350,9 +360,10 @@ export function ShoppingList() {
           // The food's marks from the list last loaded, until the server answers (D80).
           labelChecks: labelsForFood(foodId, data.labelMarks ?? []),
           swapNotes: [],
-          storeId: null,
+          // Its usual store, so it lands in the right group before the server answers.
+          storeId: f.storeId ?? null,
           ownStoreId: null,
-          foodStoreId: null,
+          foodStoreId: f.storeId ?? null,
           preferredBrand: null,
           brandOnly: false,
           position: Number.MAX_SAFE_INTEGER,
@@ -416,7 +427,18 @@ export function ShoppingList() {
       if (!runningLow || !known) return { ...data, runningLow: rest };
       return {
         ...data,
-        runningLow: [...rest, { foodId, name: known.name, department: known.department }],
+        runningLow: [
+          ...rest,
+          {
+            foodId,
+            name: known.name,
+            department: known.department,
+            storeId:
+              data.onHand.find((f) => f.foodId === foodId)?.storeId ??
+              data.items.find((i) => i.foodId === foodId)?.foodStoreId ??
+              null,
+          },
+        ],
       };
     },
   );
@@ -493,7 +515,11 @@ export function ShoppingList() {
       setAmount.mutate({ itemId: item.id, text, seen });
     },
     stores,
-    onStore: (storeId: string | null) => setStore.mutate({ itemId: item.id, storeId }),
+    onStore: (storeId: string | null) => {
+      const to = storeId ?? item.foodStoreId ?? null;
+      setMoved(`Moved ${item.name} to ${stores.find((s) => s.id === to)?.name ?? 'Any store'}.`);
+      setStore.mutate({ itemId: item.id, storeId });
+    },
     food: item.foodId
       ? {
           runningLow: lowIds.has(item.foodId),
@@ -523,6 +549,9 @@ export function ShoppingList() {
               items: items.map((item) => ({
                 id: item.id,
                 name: item.name,
+                brand: item.preferredBrand
+                  ? `${item.preferredBrand}${item.brandOnly ? ' only' : ''}`
+                  : null,
                 note: [item.note, ...(item.swapNotes ?? [])].filter(Boolean).join('; ') || null,
                 labelCheck: labelCheckText(item.labelChecks),
                 amount: shownAmount(item),
@@ -567,6 +596,11 @@ export function ShoppingList() {
         </p>
       )}
 
+      {moved && (
+        <p className={styles.srOnly} role="status">
+          {moved}
+        </p>
+      )}
       {notice && (
         <div className={styles.notice} role="alert">
           <span>{notice}</span>

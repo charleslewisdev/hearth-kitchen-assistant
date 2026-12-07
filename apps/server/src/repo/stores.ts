@@ -2,6 +2,7 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { store } from '../db/schema';
 import { withHousehold, type Tx } from './tenant';
+import { STORE_NAME_TAKEN_MESSAGE } from '../messages';
 
 /** A store the household shops at, in its order (D69). */
 export interface Store {
@@ -22,12 +23,17 @@ export async function listStores(householdId: string): Promise<Store[]> {
   return withHousehold(householdId, (tx) => storesTx(tx, householdId));
 }
 
-/** NOT_FOUND unless the store is this household's: a food or a line never points elsewhere. */
+/**
+ * NOT_FOUND unless the store is this household's: a food or a line never points elsewhere. Held
+ * (key share) until the transaction ends, so a removal at the same moment waits rather than
+ * turning the write that follows into a foreign-key error.
+ */
 export async function ownStoreTx(tx: Tx, householdId: string, id: string): Promise<void> {
   const [row] = await tx
     .select({ id: store.id })
     .from(store)
-    .where(and(eq(store.householdId, householdId), eq(store.id, id)));
+    .where(and(eq(store.householdId, householdId), eq(store.id, id)))
+    .for('key share');
   if (!row) throw new TRPCError({ code: 'NOT_FOUND', message: 'Store not found' });
 }
 
@@ -47,7 +53,7 @@ function isNameTaken(err: unknown): boolean {
   return cause?.code === '23505';
 }
 
-const NAME_TAKEN = 'You already have a store by that name';
+const NAME_TAKEN = STORE_NAME_TAKEN_MESSAGE;
 
 // A new store, last in the order.
 export async function addStore(householdId: string, name: string): Promise<Store> {
@@ -95,7 +101,9 @@ export async function moveStore(
   await withHousehold(householdId, async (tx) => {
     await ownStoreTx(tx, householdId, id);
     // Lock the household's stores so two moves at once cannot leave two at one place.
-    await tx.execute(sql`select id from store where household_id = ${householdId} for update`);
+    await tx.execute(
+      sql`select id from store where household_id = ${householdId} order by id for update`,
+    );
     const all = await storesTx(tx, householdId);
     const at = all.findIndex((s) => s.id === id);
     const to = direction === 'up' ? at - 1 : at + 1;

@@ -100,6 +100,27 @@ describe('stores and brands (D69)', () => {
     });
   });
 
+  it('keeps a brand within 60 characters, a blank one as none, and the kept food’s own on a merge', async () => {
+    const a = await createHousehold();
+    const butter = await addManualItem(a, 'butter');
+    const salted = await addManualItem(a, 'salted butter');
+    await expect(setFoodBrand(a, butter.foodId!, 'x'.repeat(61), false)).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    });
+    await setFoodBrand(a, butter.foodId!, '   ', true);
+    expect((await listFoods(a)).find((f) => f.id === butter.foodId)).toMatchObject({
+      preferredBrand: null,
+      brandOnly: false,
+    });
+    await setFoodBrand(a, butter.foodId!, 'Lurpak', false);
+    await setFoodBrand(a, salted.foodId!, 'Kerry', true);
+    await mergeFoods(a, salted.foodId!, butter.foodId!);
+    expect((await listFoods(a)).find((f) => f.id === butter.foodId)).toMatchObject({
+      preferredBrand: 'Lurpak',
+      brandOnly: false,
+    });
+  });
+
   it('keeps households apart', async () => {
     await liftHouseholdCap();
     const a = await createHousehold();

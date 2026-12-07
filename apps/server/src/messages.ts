@@ -97,3 +97,6 @@ export const TAG_NAME_TAKEN_MESSAGE =
  */
 export const OLD_WORD_DOCUMENT_MESSAGE =
   'Hearth could not open that Word document. It may be an older .doc file, or protected with a password. Save it as .docx without a password, or copy the recipe and use Text.';
+
+/** Refusing a second store of one name (D69, `repo/stores.ts`); the Foods page says it first. */
+export const STORE_NAME_TAKEN_MESSAGE = 'You already have a store by that name';
