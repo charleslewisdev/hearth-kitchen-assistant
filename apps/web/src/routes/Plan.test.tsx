@@ -73,7 +73,7 @@ function entry(over: Record<string, unknown> = {}) {
   return {
     id: 'e1',
     date: '2026-09-22',
-    meal: 'dinner',
+    slotId: 's-dinner',
     servings: 4,
     onList: false,
     listServings: null,
@@ -106,9 +106,18 @@ function freeAnswer(ids: string[], unchecked = false) {
   };
 }
 
-function mockWeek(entries: unknown[]) {
+// The four slots every household starts with (D67).
+const SLOTS = ['Breakfast', 'Lunch', 'Snack', 'Dinner'].map((name) => ({
+  id: `s-${name.toLowerCase()}`,
+  name,
+  position: 0,
+  hidden: false,
+  suggestedTypes: [name.toLowerCase()],
+}));
+
+function mockWeek(entries: unknown[], slots: unknown[] = SLOTS) {
   useWeek.mockReturnValue({
-    data: { start: START, weekStart: 0, entries },
+    data: { start: START, weekStart: 0, slots, entries },
     isLoading: false,
     isError: false,
   });
@@ -223,7 +232,7 @@ describe('Plan', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Add to plan' }));
     expect(addMutate).toHaveBeenCalledWith({
       date: '2026-09-23',
-      meal: 'lunch',
+      slotId: 's-lunch',
       recipeId: 'r2',
       servings: 6,
     });
@@ -619,6 +628,39 @@ describe('Plan', () => {
     );
   });
 
+  it('shows a hidden slot only on a day that holds a meal in it (D67)', () => {
+    const slots = SLOTS.map((s) => (s.name === 'Snack' ? { ...s, hidden: true } : s));
+    mockWeek([entry({ slotId: 's-snack' })], slots);
+    renderPlan();
+    // Its meal's day shows the Snack row; no day offers a Snack pill.
+    expect(screen.getByRole('group', { name: 'Tuesday Snack' })).toBeInTheDocument();
+    expect(screen.queryAllByRole('button', { name: /^Add to \w+ Snack$/ })).toHaveLength(1);
+    expect(
+      screen.queryByRole('button', { name: 'Add to Wednesday Snack' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('offers the slot’s suggested recipe types first in the picker (D67)', () => {
+    mockWeek([]);
+    useRecipes.mockReturnValue({
+      data: [
+        { id: 'r1', title: 'Pancakes', slug: 'p', servings: 4, mealTypes: ['breakfast'] },
+        { id: 'r2', title: 'Pot roast', slug: 'r', servings: 6, mealTypes: ['dinner'] },
+        { id: 'r3', title: 'Chili', slug: 'c', servings: 6, mealTypes: ['lunch', 'dinner'] },
+      ],
+      isLoading: false,
+    });
+    renderPlan();
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Tuesday Dinner' }));
+    const sheet = screen.getByRole('dialog');
+    const titles = within(sheet)
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+      .filter((t) => /Pancakes|Pot roast|Chili/.test(t ?? ''))
+      .map((t) => t!.replace(/serves.*/, ''));
+    expect(titles).toEqual(['Pot roast', 'Chili', 'Pancakes']);
+  });
+
   it('says when the meals to build are in another week than the one on screen', () => {
     mockWeek([entry({ onList: true })]);
     useToBuild.mockReturnValue({ data: { toAdd: 4, skipped: 0, dates: ['2026-10-01'] } });
@@ -640,10 +682,10 @@ describe('Plan', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Move' }));
     const sheet = screen.getByRole('dialog');
     fireEvent.change(within(sheet).getByLabelText('Day'), { target: { value: '2026-09-24' } });
-    fireEvent.change(within(sheet).getByLabelText('Meal'), { target: { value: 'lunch' } });
+    fireEvent.change(within(sheet).getByLabelText('Meal'), { target: { value: 's-lunch' } });
     fireEvent.click(within(sheet).getByRole('button', { name: 'Move' }));
     expect(updateMutate).toHaveBeenCalledWith(
-      { id: 'e1', date: '2026-09-24', meal: 'lunch' },
+      { id: 'e1', date: '2026-09-24', slotId: 's-lunch' },
       expect.anything(),
     );
   });
@@ -666,13 +708,13 @@ describe('Plan', () => {
     mockWeek([entry()]);
     renderPlan();
     const options = useUpdate.mock.lastCall![0];
-    const move = { id: 'e1', date: '2026-09-24', meal: 'lunch' };
+    const move = { id: 'e1', date: '2026-09-24', slotId: 's-lunch' };
 
     const context = await options.onMutate(move);
     expect(week.cancel).toHaveBeenCalled();
     expect(week.getData).toHaveBeenCalledWith({ date: localToday() });
     expect(data).toMatchObject({
-      entries: [{ id: 'e1', date: '2026-09-24', meal: 'lunch', servings: 4, onList: false }],
+      entries: [{ id: 'e1', date: '2026-09-24', slotId: 's-lunch', servings: 4, onList: false }],
     });
 
     options.onError(new Error('refused'), move, context);
@@ -769,7 +811,7 @@ describe('dragging a meal on a desktop', () => {
     renderPlan();
     expect(soup()).toHaveAttribute('draggable', 'true');
     drag(soup(), screen.getByRole('button', { name: 'Add to Thursday Lunch' }));
-    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', date: '2026-09-24', meal: 'lunch' });
+    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', date: '2026-09-24', slotId: 's-lunch' });
   });
 
   it('adds a meal dropped on a planned slot alongside what is there', () => {
@@ -785,7 +827,7 @@ describe('dragging a meal on a desktop', () => {
     renderPlan();
     drag(soup(), screen.getByRole('group', { name: 'Wednesday Dinner' }));
     expect(updateMutate).toHaveBeenCalledTimes(1);
-    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', date: '2026-09-23', meal: 'dinner' });
+    expect(updateMutate).toHaveBeenCalledWith({ id: 'e1', date: '2026-09-23', slotId: 's-dinner' });
   });
 
   it('does nothing when a meal is dropped back on its own slot', () => {
@@ -811,7 +853,7 @@ describe('servings changed after the list was built (#12)', () => {
   it('asks only when the list holds a different serving count', () => {
     mockWeek([
       entry({ id: 'e1', onList: true, servings: 4, listServings: 4 }),
-      entry({ id: 'e2', meal: 'lunch', onList: false, servings: 6, listServings: null }),
+      entry({ id: 'e2', slotId: 's-lunch', onList: false, servings: 6, listServings: null }),
     ]);
     renderPlan();
     expect(screen.queryByRole('button', { name: /update list/i })).not.toBeInTheDocument();

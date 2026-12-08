@@ -121,6 +121,17 @@ describe('stores and brands (D69)', () => {
     });
   });
 
+  it('takes moves from two phones at once without a deadlock', async () => {
+    const a = await createHousehold();
+    const one = await addStore(a, 'One');
+    await addStore(a, 'Two');
+    const three = await addStore(a, 'Three');
+    for (let round = 0; round < 5; round++) {
+      await Promise.all([moveStore(a, one.id, 'down'), moveStore(a, three.id, 'up')]);
+    }
+    expect(await listStores(a)).toHaveLength(3);
+  });
+
   it('keeps households apart', async () => {
     await liftHouseholdCap();
     const a = await createHousehold();

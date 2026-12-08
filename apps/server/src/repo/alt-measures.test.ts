@@ -7,7 +7,7 @@ import { withHousehold } from './tenant';
 import { createRecipe, getRecipe } from './recipes';
 import { backfillAltMeasures } from './alt-measures';
 
-describe('an ingredient\'s second measure', () => {
+describe("an ingredient's second measure", () => {
   beforeEach(async () => {
     await resetDb();
   });
@@ -16,7 +16,10 @@ describe('an ingredient\'s second measure', () => {
     const a = await createHousehold();
     const { id } = await createRecipe(a, {
       title: 'English Muffin Toasting Bread',
-      ingredientLines: ['3 cups (360g) unbleached all-purpose flour, plus more for dusting', '2 eggs'],
+      ingredientLines: [
+        '3 cups (360g) unbleached all-purpose flour, plus more for dusting',
+        '2 eggs',
+      ],
       steps: ['Mix.'],
     });
     const saved = await getRecipe(a, id);

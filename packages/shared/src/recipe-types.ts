@@ -5,9 +5,8 @@
  * side, a drink, a sauce or dressing, and a base (a stock, a dough, a spice mix) that other
  * recipes are built on. Listed in the order the editor and the library show them.
  *
- * Not the planner's slots: those are `PLAN_MEALS`, and the database keeps the two apart
- * (`recipe_type` for recipes, `meal_type` for plan entries), so a plan can never hold a "sauce"
- * meal.
+ * Not the planner's slots: those are each household's own (`household_meal_slot`, D67), which
+ * name the recipe types they suggest first. A recipe type is never a slot.
  */
 export const RECIPE_TYPES = [
   'breakfast',

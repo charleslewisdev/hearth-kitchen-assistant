@@ -9,14 +9,12 @@ import {
   recipe,
   recipeIngredient,
   shoppingListItem,
-  type mealType,
 } from '../db/schema';
 import { withHousehold, type Tx } from './tenant';
 import { checkableAllergensTx, recipesAllergensTx } from './allergens';
 import type { AllergenHit } from '@hearth/shared';
 
-// A plan entry's meal slot: the `meal_type` enum, narrower than a recipe's types.
-type MealType = (typeof mealType.enumValues)[number];
+import { ownSlotTx, slotsTx, type MealSlot } from './slots';
 import {
   addCandidatesTx,
   addRunningLowTx,
@@ -30,7 +28,8 @@ import {
 export interface PlanEntry {
   id: string;
   date: string;
-  meal: MealType;
+  // The household's meal slot it is planned in (D67).
+  slotId: string;
   servings: number;
   onList: boolean;
   // The servings the shopping list holds amounts for; null until Build shopping list adds it.
@@ -59,7 +58,7 @@ export interface PlanEntry {
  * what. Null when nothing warns.
  */
 export function allergenKey(
-  entry: { recipeId: string; recipeUpdatedAt: Date; date: string; meal: string },
+  entry: { recipeId: string; recipeUpdatedAt: Date; date: string; slotId: string },
   hits: readonly AllergenHit[],
 ): string | null {
   if (hits.length === 0) return null;
@@ -72,7 +71,7 @@ export function allergenKey(
         entry.recipeId,
         entry.recipeUpdatedAt.toISOString(),
         entry.date,
-        entry.meal,
+        entry.slotId,
         named,
       ]),
     )
@@ -82,19 +81,21 @@ export function allergenKey(
 export interface PlanWeek {
   start: string;
   weekStart: number;
+  // Every slot, hidden ones too: a hidden slot still shows on a day that holds a meal in it.
+  slots: MealSlot[];
   entries: PlanEntry[];
 }
 
 export interface NewEntry {
   date: string;
-  meal: MealType;
+  slotId: string;
   recipeId: string;
   servings: number;
 }
 
 export interface EntryPatch {
   date?: string;
-  meal?: MealType;
+  slotId?: string;
   servings?: number;
 }
 
@@ -116,7 +117,7 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
     .select({
       id: mealPlanEntry.id,
       date: mealPlanEntry.planDate,
-      meal: mealPlanEntry.meal,
+      slotId: mealPlanEntry.slotId,
       servings: mealPlanEntry.servings,
       addedToListAt: mealPlanEntry.addedToListAt,
       listServings: mealPlanEntry.listServings,
@@ -176,7 +177,7 @@ async function entriesTx(tx: Tx, householdId: string, start: string, id?: string
     return {
       id: r.id,
       date: r.date,
-      meal: r.meal,
+      slotId: r.slotId,
       servings: r.servings,
       onList: r.addedToListAt !== null,
       listServings: r.listServings,
@@ -223,7 +224,12 @@ export async function getWeek(householdId: string, date: string): Promise<PlanWe
   return withHousehold(householdId, async (tx) => {
     const weekStart = await weekStartTx(tx, householdId);
     const start = weekStartFor(date, weekStart);
-    return { start, weekStart, entries: await entriesTx(tx, householdId, start) };
+    return {
+      start,
+      weekStart,
+      slots: await slotsTx(tx, householdId),
+      entries: await entriesTx(tx, householdId, start),
+    };
   });
 }
 
@@ -236,13 +242,14 @@ export async function addEntry(householdId: string, input: NewEntry): Promise<Pl
       .from(recipe)
       .where(and(eq(recipe.householdId, householdId), eq(recipe.id, input.recipeId)));
     if (!found) throw new TRPCError({ code: 'NOT_FOUND', message: 'Recipe not found' });
+    await ownSlotTx(tx, householdId, input.slotId);
 
     const [created] = await tx
       .insert(mealPlanEntry)
       .values({
         householdId,
         planDate: input.date,
-        meal: input.meal,
+        slotId: input.slotId,
         recipeId: input.recipeId,
         servings: input.servings,
       })
@@ -251,7 +258,7 @@ export async function addEntry(householdId: string, input: NewEntry): Promise<Pl
   });
 }
 
-// Change servings, or move the entry to another day or meal. Null when the household has no
+// Change servings, or move the entry to another day or meal slot. Null when the household has no
 // such entry. Whether it is already on the list does not change: moving a meal does not buy
 // its groceries twice. A real move opens a folded allergen warning again (D79).
 export async function updateEntry(
@@ -262,9 +269,12 @@ export async function updateEntry(
   return withHousehold(householdId, async (tx) => {
     const set: Partial<typeof mealPlanEntry.$inferInsert> = {};
     if (patch.date !== undefined) set.planDate = patch.date;
-    if (patch.meal !== undefined) set.meal = patch.meal;
+    if (patch.slotId !== undefined) {
+      await ownSlotTx(tx, householdId, patch.slotId);
+      set.slotId = patch.slotId;
+    }
     if (patch.servings !== undefined) set.servings = patch.servings;
-    if (patch.date !== undefined || patch.meal !== undefined) {
+    if (patch.date !== undefined || patch.slotId !== undefined) {
       // Only a real move opens a folded warning: a meal dropped back on its own slot stays as it
       // was. Compared against the row before this update changes it.
       await tx
@@ -276,7 +286,7 @@ export async function updateEntry(
             eq(mealPlanEntry.id, id),
             or(
               patch.date !== undefined ? ne(mealPlanEntry.planDate, patch.date) : undefined,
-              patch.meal !== undefined ? ne(mealPlanEntry.meal, patch.meal) : undefined,
+              patch.slotId !== undefined ? ne(mealPlanEntry.slotId, patch.slotId) : undefined,
             ),
           ),
         );

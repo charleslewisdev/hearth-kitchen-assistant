@@ -15,6 +15,9 @@ vi.mock('./WeekStartSetting', () => ({ WeekStartSetting: () => null }));
 // The allergy settings have their own tests.
 vi.mock('./AllergenSettings', () => ({ AllergenSettings: () => null }));
 
+// The meal slot settings have their own tests.
+vi.mock('./MealSlotSettings', () => ({ MealSlotSettings: () => null }));
+
 vi.mock('../lib/trpc', () => ({
   trpc: {
     useUtils: vi.fn(),

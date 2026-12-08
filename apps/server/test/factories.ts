@@ -230,3 +230,13 @@ export async function invitationStatusCounts(): Promise<Record<string, number>> 
 export async function liftHouseholdCap(): Promise<void> {
   await pool.query('drop index if exists organization_singleton_uidx;');
 }
+
+/** The id of a household's meal slot by name, case aside ('dinner' finds Dinner), for tests. */
+export async function slotOf(householdId: string, name: string): Promise<string> {
+  const { listSlots } = await import('../src/repo/slots');
+  const slot = (await listSlots(householdId)).find(
+    (s) => s.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (!slot) throw new Error(`no slot named ${name}`);
+  return slot.id;
+}

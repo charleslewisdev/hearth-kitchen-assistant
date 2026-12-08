@@ -99,13 +99,15 @@ export async function moveStore(
   direction: 'up' | 'down',
 ): Promise<void> {
   await withHousehold(householdId, async (tx) => {
-    await ownStoreTx(tx, householdId, id);
-    // Lock the household's stores so two moves at once cannot leave two at one place.
+    // Lock the household's stores first, in one order and as `no key update`: two moves at
+    // once then wait for each other rather than deadlock, and a line or food being pointed at a
+    // store (which holds `key share`) is not blocked.
     await tx.execute(
-      sql`select id from store where household_id = ${householdId} order by id for update`,
+      sql`select id from store where household_id = ${householdId} order by id for no key update`,
     );
     const all = await storesTx(tx, householdId);
     const at = all.findIndex((s) => s.id === id);
+    if (at < 0) throw new TRPCError({ code: 'NOT_FOUND', message: 'Store not found' });
     const to = direction === 'up' ? at - 1 : at + 1;
     if (at < 0 || to < 0 || to >= all.length) return;
     const order = [...all];
